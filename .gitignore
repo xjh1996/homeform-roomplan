@@ -5,6 +5,8 @@ xcuserdata/
 DerivedData/
 build/
 scans/
+__pycache__/
+*.pyc
 .DS_Store
 
 # Unrelated local scratch files

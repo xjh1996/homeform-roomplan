@@ -49,13 +49,16 @@ def _transform_point(pt: tuple[float, float, float], mat: list[float]) -> list[f
     return [wx, wy, wz]
 
 
-def _tri_area(a: list[float], b: list[float], c: list[float]) -> float:
+def _tri_normal_and_area(a: list[float], b: list[float], c: list[float]) -> tuple[float, float]:
     abx, aby, abz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
     acx, acy, acz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
     cx = aby * acz - abz * acy
     cy = abz * acx - abx * acz
     cz = abx * acy - aby * acx
-    return 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
+    mag = math.sqrt(cx * cx + cy * cy + cz * cz)
+    if mag <= 1e-12:
+        return 0.0, 0.0
+    return cy / mag, 0.5 * mag
 
 
 def _parse_mesh(text: str, mat: list[float]) -> tuple[list[list[float]], list[int], float]:
@@ -79,7 +82,9 @@ def _parse_mesh(text: str, mat: list[float]) -> tuple[list[list[float]], list[in
 
     tri_indices: list[int] = []
     cursor = 0
-    area = 0.0
+    up_area = 0.0
+    down_area = 0.0
+    total_area = 0.0
     for count in counts:
         poly = raw_indices[cursor : cursor + count]
         cursor += count
@@ -89,8 +94,14 @@ def _parse_mesh(text: str, mat: list[float]) -> tuple[list[list[float]], list[in
             i0, i1, i2 = poly[0], poly[i], poly[i + 1]
             tri_indices.extend([i0, i1, i2])
             if i0 < len(world_pts) and i1 < len(world_pts) and i2 < len(world_pts):
-                area += _tri_area(world_pts[i0], world_pts[i1], world_pts[i2])
+                ny_unit, tri_a = _tri_normal_and_area(world_pts[i0], world_pts[i1], world_pts[i2])
+                total_area += tri_a
+                if ny_unit > 0.7:
+                    up_area += tri_a
+                elif ny_unit < -0.7:
+                    down_area += tri_a
 
+    area = max(up_area, down_area) if (up_area > 0 or down_area > 0) else total_area
     return world_pts, tri_indices, area
 
 
