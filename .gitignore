@@ -4,6 +4,7 @@ xcuserdata/
 *.xcscmblueprint
 DerivedData/
 build/
+scans/
 .DS_Store
 
 # Unrelated local scratch files

@@ -5,13 +5,18 @@ import SwiftUI
 struct ScannerFlowView: View {
     @EnvironmentObject private var store: ProjectStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("lanServerURL") private var lanServerURL = LanSyncService.defaultServerURL
     let homeName: String
     @State private var roomName: String
     @StateObject private var viewModel = ScannerViewModel()
     @State private var alertMessage: String?
     @State private var showConfirmation = false
+    @State private var savedProject: RoomProject?
     @State private var savedModelURL: URL?
+    @State private var savedJsonURL: URL?
     @State private var previewURL: URL?
+    @State private var isSyncing = false
+    @State private var syncStatusMessage: String?
 
     init(homeName: String, initialRoomName: String = "客厅") {
         self.homeName = homeName
@@ -148,6 +153,22 @@ struct ScannerFlowView: View {
                     .disabled(savedModelURL != nil)
 
                     if let savedModelURL {
+                        Button(action: syncToComputer) {
+                            HStack(spacing: 8) {
+                                if isSyncing { ProgressView() } else { Image(systemName: "icloud.and.arrow.up") }
+                                Text(isSyncing ? "正在同步到电脑…" : "同步到电脑 (3D 工作台)")
+                            }
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(HomeStyle.ink)
+                            .frame(maxWidth: .infinity).frame(height: 48).background(HomeStyle.green, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .disabled(isSyncing)
+
+                        if let syncStatusMessage {
+                            Text(syncStatusMessage)
+                                .font(.system(size: 11))
+                                .foregroundStyle(HomeStyle.deepGreen)
+                        }
+
                         Button { previewURL = savedModelURL } label: {
                             Label("Quick Look 预览 3D 模型", systemImage: "cube.transparent")
                                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(HomeStyle.deepGreen)
@@ -172,17 +193,50 @@ struct ScannerFlowView: View {
 
     private func saveRoom() {
         guard savedModelURL == nil, let capturedRoom = viewModel.capturedRoom else { return }
-        let filename = "room_\(UUID().uuidString).usdz"
-        let url = store.modelURL(filename)
+        let baseID = UUID().uuidString
+        let usdzFilename = "room_\(baseID).usdz"
+        let jsonFilename = "room_\(baseID).json"
+        let usdzURL = store.modelURL(usdzFilename)
+        let jsonURL = store.modelURL(jsonFilename)
         do {
-            try capturedRoom.export(to: url, exportOptions: .parametric)
+            try capturedRoom.export(to: usdzURL, exportOptions: .parametric)
             let area = estimateArea(capturedRoom)
+            let jsonData = try RoomExportEncoder.encode(capturedRoom, areaSquareMeters: area)
+            try jsonData.write(to: jsonURL, options: .atomic)
             let trimmedName = roomName.trimmingCharacters(in: .whitespacesAndNewlines)
-            store.add(RoomProject(name: trimmedName.isEmpty ? "未命名房间" : trimmedName,
-                                  homeName: homeName, areaSquareMeters: area, modelFileName: filename))
-            savedModelURL = url
+            let project = RoomProject(
+                name: trimmedName.isEmpty ? "未命名房间" : trimmedName,
+                homeName: homeName,
+                areaSquareMeters: area,
+                modelFileName: usdzFilename,
+                jsonFileName: jsonFilename
+            )
+            store.add(project)
+            savedProject = project
+            savedModelURL = usdzURL
+            savedJsonURL = jsonURL
         } catch {
-            alertMessage = "USDZ 导出失败：\(error.localizedDescription)"
+            alertMessage = "保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func syncToComputer() {
+        guard let savedProject, !isSyncing else { return }
+        isSyncing = true
+        syncStatusMessage = nil
+        Task {
+            do {
+                try await LanSyncService.upload(
+                    serverBaseURL: lanServerURL,
+                    room: savedProject,
+                    usdzURL: savedModelURL,
+                    jsonURL: savedJsonURL
+                )
+                syncStatusMessage = "已同步到电脑工作台：\(lanServerURL)"
+            } catch {
+                alertMessage = error.localizedDescription
+            }
+            isSyncing = false
         }
     }
 

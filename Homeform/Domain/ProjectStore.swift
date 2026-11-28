@@ -24,6 +24,7 @@ final class ProjectStore: ObservableObject {
         for index in offsets.sorted(by: >) { rooms.remove(at: index) }
         for room in removed {
             if let name = room.modelFileName { try? FileManager.default.removeItem(at: modelURL(name)) }
+            if let jsonName = room.jsonFileName { try? FileManager.default.removeItem(at: modelURL(jsonName)) }
         }
         save()
     }

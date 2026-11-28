@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardView: View {
     @EnvironmentObject private var store: ProjectStore
+    @AppStorage("lanServerURL") private var lanServerURL = LanSyncService.defaultServerURL
     @State private var showNewScan = false
     @State private var showEditHomeName = false
     @State private var homeName = "我的家"
@@ -69,9 +70,14 @@ struct DashboardView: View {
                 }
             }
             .toolbar(.visible, for: .tabBar)
-            .alert("项目名称", isPresented: $showEditHomeName) {
-                TextField("例如：我的家", text: $homeName)
+            .alert("项目与电脑同步设置", isPresented: $showEditHomeName) {
+                TextField("项目名称（例如：我的家）", text: $homeName)
+                TextField("电脑地址（http://192.168.5.2:8765）", text: $lanServerURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 Button("确定") {}
+            } message: {
+                Text("当前电脑工作台：\(lanServerURL)")
             }
             .sheet(isPresented: $showNewScan) { NewScanSheet(homeName: homeName) }
         }

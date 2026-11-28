@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Homeform 3D 空间工作台</title>
+  <style>
+    :root {
+      --bg: #0f1412;
+      --panel: #161d1a;
+      --panel-2: #1d2622;
+      --line: #293630;
+      --ink: #eef3ef;
+      --muted: #8fa096;
+      --accent: #b7f36b;
+      --accent-ink: #121c16;
+      --warn: #e2865a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      height: 100vh;
+    }
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .brand {
+      padding: 18px 18px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.3px;
+    }
+    .logo-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      font-weight: 900;
+    }
+    .lan-pill {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      color: var(--accent);
+      background: rgba(183, 243, 107, 0.12);
+      border: 1px solid rgba(183, 243, 107, 0.25);
+      padding: 4px 8px;
+      border-radius: 999px;
+      margin-top: 10px;
+      display: inline-block;
+    }
+    .upload-box {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .btn {
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: 0.15s ease;
+    }
+    .btn:hover { border-color: #465a50; background: #24302b; }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: #c5f784; border-color: #c5f784; }
+    .btn.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .btn-danger { color: #ff8e8e; }
+    .scan-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .scan-card {
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .scan-card:hover { border-color: #496054; }
+    .scan-card.active {
+      border-color: var(--accent);
+      background: rgba(183, 243, 107, 0.08);
+    }
+    .scan-title {
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .scan-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .detail-panel {
+      border-top: 1px solid var(--line);
+      padding: 14px 18px;
+      background: #131917;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .stat {
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 7px 8px;
+    }
+    .stat-k { font-size: 10px; color: var(--muted); }
+    .stat-v { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .sections-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .tag {
+      font-size: 10px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+    .actions-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .viewport {
+      position: relative;
+      height: 100%;
+      width: 100%;
+      background: radial-gradient(circle at 50% 35%, #1c2622 0%, #0e1311 75%);
+      overflow: hidden;
+    }
+    #canvas-host {
+      position: absolute;
+      inset: 0;
+    }
+    .toolbar {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 20;
+    }
+    .toolbar .btn { pointer-events: auto; backdrop-filter: blur(8px); }
+    .hud-bottom {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 20;
+    }
+    .legend, .measure-box {
+      background: rgba(20, 27, 24, 0.86);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      backdrop-filter: blur(8px);
+      pointer-events: auto;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      display: inline-block;
+      margin-right: 4px;
+    }
+    .measure-box strong {
+      color: var(--accent);
+      font-size: 14px;
+      margin-left: 6px;
+    }
+    .label-3d {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(15, 20, 18, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #edf3ee;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .label-section {
+      background: rgba(183, 243, 107, 0.9);
+      color: #101914;
+      border-color: transparent;
+      font-weight: 800;
+      font-size: 11px;
+      padding: 3px 8px;
+    }
+    .label-measure {
+      background: #101914;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 3px 8px;
+    }
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    @media (max-width: 860px) {
+      .app {
+        grid-template-columns: 1fr;
+        grid-template-rows: 42vh 58vh;
+      }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-top">
+          <div class="logo">
+            <div class="logo-badge">H</div>
+            <span>homeform 工作台</span>
+          </div>
+          <button class="btn" id="refresh-btn" title="刷新列表">刷新</button>
+        </div>
+        <div class="lan-pill" id="lan-url"></div>
+      </div>
+
+      <div class="upload-box">
+        <input type="file" id="file-input" accept=".usdz,.json" multiple hidden />
+        <button class="btn btn-primary" id="upload-btn">上传 .usdz / room.json 到电脑</button>
+        <div style="font-size:11px;color:var(--muted)" id="upload-status">支持 iPhone 手机直传或本地文件导入</div>
+      </div>
+
+      <div class="scan-list" id="scan-list"></div>
+
+      <div class="detail-panel" id="detail-panel" style="display:none">
+        <div class="stats-grid" id="stats-grid"></div>
+        <div class="sections-row" id="sections-row"></div>
+        <div class="actions-row" id="actions-row"></div>
+      </div>
+    </aside>
+
+    <main class="viewport">
+      <div id="canvas-host"></div>
+      <div class="toolbar">
+        <button class="btn" id="reset-cam-btn">重置视角</button>
+        <button class="btn" id="top-view-btn">2D 俯视</button>
+        <button class="btn" id="measure-btn">两点测距</button>
+        <button class="btn" id="clear-measure-btn" style="display:none">清除测距</button>
+        <button class="btn" id="wireframe-btn">线框模式</button>
+        <button class="btn active" id="furniture-btn">显示家具</button>
+        <button class="btn active" id="labels-btn">显示标签</button>
+      </div>
+
+      <div class="empty-state" id="empty-state">
+        <div>
+          <div style="font-size:16px;font-weight:700;color:var(--ink)">还没有空间模型</div>
+          <div style="font-size:12px;margin-top:6px">点击左侧上传，或在 Homeform App 中点击「同步到电脑」</div>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="legend">
+          <span><i class="dot" style="background:#dce6de"></i>墙体</span>
+          <span><i class="dot" style="background:#d98254"></i>门</span>
+          <span><i class="dot" style="background:#6ec6ff"></i>窗</span>
+          <span><i class="dot" style="background:#56c271"></i>家具</span>
+          <span><i class="dot" style="background:#2d3b33"></i>地面</span>
+        </div>
+        <div class="measure-box" id="measure-box">
+          左键旋转 · 右键平移 · 滚轮缩放
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
+    import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+    const lanUrlEl = document.getElementById('lan-url');
+    lanUrlEl.textContent = location.origin;
+
+    const host = document.getElementById('canvas-host');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.05, 200);
+    camera.position.set(8, 8, 8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(host.clientWidth, host.clientHeight);
+    host.appendChild(renderer.domElement);
+
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.setSize(host.clientWidth, host.clientHeight);
+    labelRenderer.domElement.style.position = 'absolute';
+    labelRenderer.domElement.style.inset = '0';
+    labelRenderer.domElement.style.pointerEvents = 'none';
+    host.appendChild(labelRenderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(10, 18, 12);
+    scene.add(dirLight);
+    const fillLight = new THREE.DirectionalLight(0xb7f36b, 0.25);
+    fillLight.position.set(-10, 8, -10);
+    scene.add(fillLight);
+
+    const grid = new THREE.GridHelper(30, 30, 0x2f3e36, 0x1e2823);
+    grid.position.y = -0.02;
+    scene.add(grid);
+
+    const modelGroup = new THREE.Group();
+    const furnitureGroup = new THREE.Group();
+    const labelGroup = new THREE.Group();
+    const measureGroup = new THREE.Group();
+    scene.add(modelGroup, furnitureGroup, labelGroup, measureGroup);
+
+    let scans = [];
+    let activeScanId = null;
+    let modelCenter = new THREE.Vector3();
+    let modelRadius = 6;
+    let wireframeMode = false;
+    let showFurniture = true;
+    let showLabels = true;
+    let measureMode = false;
+    let measurePoints = [];
+    const pickables = [];
+
+    const CATEGORY_COLORS = {
+      Bed: 0x7c8cf8,
+      Sofa: 0x56c271,
+      Chair: 0x62d2a2,
+      Table: 0xe6b85c,
+      Storage: 0x86a89a,
+      Television: 0x5a6875,
+      Refrigerator: 0x8ecae6,
+      Toilet: 0x9bf6ff,
+      Sink: 0x72efdd,
+      Washerdryer: 0xbdb2ff,
+    };
+
+    const CATEGORY_ZH = {
+      Bed: '床',
+      Sofa: '沙发',
+      Chair: '椅子',
+      Table: '桌子',
+      Storage: '柜子/收纳',
+      Television: '电视',
+      Refrigerator: '冰箱',
+      Toilet: '马桶',
+      Sink: '洗手台',
+      Washerdryer: '洗烘机',
+      Bathtub: '浴缸',
+      Stove: '灶台',
+      Oven: '烤箱',
+      Dishwasher: '洗碗机',
+      Fireplace: '壁炉',
+    };
+
+    function clearGroup(group) {
+      while (group.children.length > 0) {
+        const obj = group.children[0];
+        group.remove(obj);
+        obj.traverse(child => {
+          if (child.isCSS2DObject && child.element) child.element.remove();
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) {
+            if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+            else child.material.dispose();
+          }
+        });
+      }
+    }
+
+    function clearMeasurements() {
+      measurePoints = [];
+      clearGroup(measureGroup);
+      document.getElementById('clear-measure-btn').style.display = 'none';
+      updateMeasureHud();
+    }
+
+    function updateMeasureHud(dist = null) {
+      const box = document.getElementById('measure-box');
+      if (!measureMode) {
+        box.innerHTML = dist !== null
+          ? `上次测量距离 <strong>${dist.toFixed(2)} m</strong>`
+          : '左键旋转 · 右键平移 · 滚轮缩放';
+        return;
+      }
+      if (measurePoints.length === 0) {
+        box.textContent = '测距模式：请点击模型上的第 1 个点';
+      } else if (measurePoints.length === 1) {
+        box.textContent = '测距模式：请点击第 2 个点';
+      } else if (dist !== null) {
+        box.innerHTML = `两点距离 <strong>${dist.toFixed(2)} m</strong>（继续点击可重新测）`;
+      }
+    }
+
+    function addLabel(text, pos, extraClass = '', targetGroup = labelGroup) {
+      const div = document.createElement('div');
+      div.className = `label-3d ${extraClass}`.trim();
+      div.textContent = text;
+      const obj = new CSS2DObject(div);
+      obj.position.copy(pos);
+      targetGroup.add(obj);
+      return obj;
+    }
+
+    function makeBoxMesh(item, color, opacity = 0.85, minZ = 0.04) {
+      const [sx = 1, sy = 1, sz = 1] = item.dimensions || [1, 1, 1];
+      const geom = new THREE.BoxGeometry(Math.max(sx, 0.03), Math.max(sy, 0.03), Math.max(sz, minZ));
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        transparent: opacity < 1,
+        opacity,
+        roughness: 0.65,
+        metalness: 0.05,
+        wireframe: wireframeMode,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      const m4 = new THREE.Matrix4().fromArray(item.transform);
+      mesh.applyMatrix4(m4);
+
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geom),
+        new THREE.LineBasicMaterial({ color: 0x0c110f, transparent: true, opacity: 0.45 })
+      );
+      mesh.add(edges);
+      return mesh;
+    }
+
+    function fitCamera() {
+      const box = new THREE.Box3().setFromObject(modelGroup);
+      if (furnitureGroup.visible && furnitureGroup.children.length > 0) {
+        box.expandByObject(furnitureGroup);
+      }
+      if (box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      modelCenter.copy(center);
+      modelRadius = Math.max(size.length() * 0.65, 2.5);
+      grid.position.y = box.min.y - 0.02;
+      resetCamera();
+    }
+
+    function resetCamera() {
+      controls.target.copy(modelCenter);
+      camera.position.set(
+        modelCenter.x + modelRadius * 0.85,
+        modelCenter.y + modelRadius * 0.75,
+        modelCenter.z + modelRadius * 0.85
+      );
+      controls.update();
+    }
+
+    function setTopView() {
+      controls.target.copy(modelCenter);
+      camera.position.set(modelCenter.x, modelCenter.y + modelRadius * 1.45, modelCenter.z + 0.01);
+      controls.update();
+    }
+
+    function renderRoomJson(data) {
+      clearGroup(modelGroup);
+      clearGroup(furnitureGroup);
+      clearGroup(labelGroup);
+      clearMeasurements();
+      pickables.length = 0;
+
+      for (const floor of data.floors || []) {
+        if (floor.meshPoints && floor.meshIndices && floor.meshPoints.length > 0) {
+          const geom = new THREE.BufferGeometry();
+          const flat = new Float32Array(floor.meshPoints.flat());
+          geom.setAttribute('position', new THREE.BufferAttribute(flat, 3));
+          geom.setIndex(floor.meshIndices);
+          geom.computeVertexNormals();
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0x26322b,
+            side: THREE.DoubleSide,
+            roughness: 0.9,
+            wireframe: wireframeMode,
+          });
+          const mesh = new THREE.Mesh(geom, mat);
+          modelGroup.add(mesh);
+          pickables.push(mesh);
+        } else {
+          const mesh = makeBoxMesh(floor, 0x26322b, 0.95, 0.02);
+          modelGroup.add(mesh);
+          pickables.push(mesh);
+        }
+      }
+
+      for (const wall of data.walls || []) {
+        const mesh = makeBoxMesh(wall, 0xdce6de, 0.38, 0.05);
+        modelGroup.add(mesh);
+        pickables.push(mesh);
+      }
+
+      for (const door of data.doors || []) {
+        const mesh = makeBoxMesh(door, 0xd98254, 0.88, 0.08);
+        modelGroup.add(mesh);
+        pickables.push(mesh);
+      }
+
+      for (const win of data.windows || []) {
+        const mesh = makeBoxMesh(win, 0x6ec6ff, 0.55, 0.08);
+        modelGroup.add(mesh);
+        pickables.push(mesh);
+      }
+
+      for (const op of data.openings || []) {
+        const mesh = makeBoxMesh(op, 0xf2cc8f, 0.28, 0.06);
+        modelGroup.add(mesh);
+        pickables.push(mesh);
+      }
+
+      for (const obj of data.objects || []) {
+        const color = CATEGORY_COLORS[obj.category] || 0x56c271;
+        const mesh = makeBoxMesh(obj, color, 0.78, 0.05);
+        furnitureGroup.add(mesh);
+        pickables.push(mesh);
+
+        const labelText = CATEGORY_ZH[obj.category] || obj.category;
+        const pos = new THREE.Vector3(...obj.position);
+        pos.y += (obj.dimensions?.[1] || 0.6) * 0.5 + 0.14;
+        addLabel(labelText, pos);
+      }
+
+      for (const sec of data.sections || []) {
+        const pos = new THREE.Vector3(sec.position[0], sec.position[1] + 2.45, sec.position[2]);
+        const name = sec.name.replace(/\d+$/, '');
+        addLabel(name, pos, 'label-section');
+      }
+
+      furnitureGroup.visible = showFurniture;
+      labelGroup.visible = showLabels;
+      document.getElementById('empty-state').style.display = 'none';
+      fitCamera();
+    }
+
+    async function renderUsdzFallback(url) {
+      clearGroup(modelGroup);
+      clearGroup(furnitureGroup);
+      clearGroup(labelGroup);
+      clearMeasurements();
+      pickables.length = 0;
+
+      const loader = new USDZLoader();
+      const group = await loader.loadAsync(url);
+      modelGroup.add(group);
+      group.traverse(child => {
+        if (child.isMesh) pickables.push(child);
+      });
+      document.getElementById('empty-state').style.display = 'none';
+      fitCamera();
+    }
+
+    async function selectScan(scanId) {
+      activeScanId = scanId;
+      renderScanList();
+      const scan = scans.find(s => s.id === scanId);
+      if (!scan) return;
+
+      renderDetails(scan);
+      if (scan.jsonUrl) {
+        const res = await fetch(scan.jsonUrl);
+        const data = await res.json();
+        renderRoomJson(data);
+      } else if (scan.usdzUrl) {
+        await renderUsdzFallback(scan.usdzUrl);
+      }
+    }
+
+    function renderDetails(scan) {
+      const panel = document.getElementById('detail-panel');
+      panel.style.display = 'flex';
+      const c = scan.counts || {};
+      const area = scan.areaSquareMeters != null ? `${scan.areaSquareMeters.toFixed(1)} m²` : '--';
+      document.getElementById('stats-grid').innerHTML = `
+        <div class="stat"><div class="stat-k">面积</div><div class="stat-v">${area}</div></div>
+        <div class="stat"><div class="stat-k">墙 / 门 / 窗</div><div class="stat-v">${c.walls ?? '-'} / ${c.doors ?? '-'} / ${c.windows ?? '-'}</div></div>
+        <div class="stat"><div class="stat-k">家具物体</div><div class="stat-v">${c.objects ?? '-'}</div></div>
+      `;
+
+      const secRow = document.getElementById('sections-row');
+      secRow.innerHTML = (scan.sections || [])
+        .map(s => `<span class="tag">${s.name}</span>`)
+        .join('');
+
+      const actions = [];
+      if (scan.usdzUrl) {
+        actions.push(`<a class="btn" href="${scan.usdzUrl}" download="${scan.id}.usdz">下载 USDZ</a>`);
+        actions.push(`<a class="btn" rel="ar" href="${scan.usdzUrl}">AR 预览</a>`);
+      }
+      if (scan.jsonUrl) {
+        actions.push(`<a class="btn" href="${scan.jsonUrl}" download="${scan.id}.json">下载 JSON</a>`);
+      }
+      actions.push(`<button class="btn btn-danger" id="delete-scan-btn">删除</button>`);
+      document.getElementById('actions-row').innerHTML = actions.join('');
+
+      document.getElementById('delete-scan-btn')?.addEventListener('click', async () => {
+        await fetch(`/api/scans/${scan.id}`, { method: 'DELETE' });
+        if (activeScanId === scan.id) activeScanId = null;
+        await loadScans();
+      });
+    }
+
+    function renderScanList() {
+      const list = document.getElementById('scan-list');
+      if (scans.length === 0) {
+        list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--muted);font-size:12px">暂无扫描记录</div>';
+        document.getElementById('detail-panel').style.display = 'none';
+        document.getElementById('empty-state').style.display = 'grid';
+        clearGroup(modelGroup);
+        clearGroup(furnitureGroup);
+        clearGroup(labelGroup);
+        return;
+      }
+      list.innerHTML = scans.map(s => {
+        const area = s.areaSquareMeters != null ? `${s.areaSquareMeters.toFixed(1)} m²` : '';
+        const c = s.counts ? `${s.counts.walls ?? 0}墙 · ${s.counts.objects ?? 0}物体` : '';
+        const date = s.createdAt ? new Date(s.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+          <div class="scan-card ${s.id === activeScanId ? 'active' : ''}" data-id="${s.id}">
+            <div class="scan-title">
+              <span>${s.name}</span>
+              <span style="color:var(--accent);font-size:12px">${area}</span>
+            </div>
+            <div class="scan-meta">
+              <span>${s.homeName} · ${date}</span>
+              <span>${c}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      list.querySelectorAll('.scan-card').forEach(card => {
+        card.addEventListener('click', () => selectScan(card.dataset.id));
+      });
+    }
+
+    async function loadScans() {
+      const res = await fetch('/api/scans');
+      const data = await res.json();
+      scans = data.scans || [];
+      if (!activeScanId && scans.length > 0) {
+        await selectScan(scans[0].id);
+      } else {
+        renderScanList();
+        const cur = scans.find(s => s.id === activeScanId);
+        if (cur) renderDetails(cur);
+      }
+    }
+
+    // Upload handler
+    const fileInput = document.getElementById('file-input');
+    document.getElementById('upload-btn').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const files = Array.from(fileInput.files || []);
+      if (files.length === 0) return;
+      const statusEl = document.getElementById('upload-status');
+      statusEl.textContent = '正在上传并解析...';
+
+      const form = new FormData();
+      let baseName = files[0].name.replace(/\.(usdz|json)$/i, '');
+      form.append('name', baseName);
+      form.append('homeName', '我的家');
+      for (const f of files) {
+        if (f.name.toLowerCase().endsWith('.usdz')) form.append('usdz', f);
+        else if (f.name.toLowerCase().endsWith('.json')) form.append('roomJson', f);
+      }
+      const res = await fetch('/api/upload', { method: 'POST', body: form });
+      const out = await res.json();
+      fileInput.value = '';
+      if (out.ok) {
+        statusEl.textContent = `已导入：${out.scan.name}`;
+        activeScanId = out.id;
+        await loadScans();
+        await selectScan(out.id);
+      } else {
+        statusEl.textContent = `上传失败：${out.error || '未知错误'}`;
+      }
+    });
+
+    // Toolbar actions
+    document.getElementById('refresh-btn').addEventListener('click', loadScans);
+    document.getElementById('reset-cam-btn').addEventListener('click', resetCamera);
+    document.getElementById('top-view-btn').addEventListener('click', setTopView);
+    document.getElementById('clear-measure-btn').addEventListener('click', clearMeasurements);
+
+    document.getElementById('measure-btn').addEventListener('click', e => {
+      measureMode = !measureMode;
+      e.currentTarget.classList.toggle('active', measureMode);
+      renderer.domElement.style.cursor = measureMode ? 'crosshair' : 'default';
+      updateMeasureHud();
+    });
+
+    document.getElementById('wireframe-btn').addEventListener('click', e => {
+      wireframeMode = !wireframeMode;
+      e.currentTarget.classList.toggle('active', wireframeMode);
+      [modelGroup, furnitureGroup].forEach(g => {
+        g.traverse(child => {
+          if (child.isMesh && child.material) child.material.wireframe = wireframeMode;
+        });
+      });
+    });
+
+    document.getElementById('furniture-btn').addEventListener('click', e => {
+      showFurniture = !showFurniture;
+      e.currentTarget.classList.toggle('active', showFurniture);
+      furnitureGroup.visible = showFurniture;
+    });
+
+    document.getElementById('labels-btn').addEventListener('click', e => {
+      showLabels = !showLabels;
+      e.currentTarget.classList.toggle('active', showLabels);
+      labelGroup.visible = showLabels;
+    });
+
+    // 2-Point click-to-measure raycasting
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos = null;
+
+    renderer.domElement.addEventListener('pointerdown', e => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!measureMode || !pointerDownPos) return;
+      const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      if (moved > 5) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObjects(pickables, false);
+      if (hits.length === 0) return;
+
+      if (measurePoints.length >= 2) {
+        clearMeasurements();
+      }
+
+      const pt = hits[0].point.clone();
+      measurePoints.push(pt);
+
+      const marker = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0xb7f36b })
+      );
+      marker.position.copy(pt);
+      measureGroup.add(marker);
+      document.getElementById('clear-measure-btn').style.display = 'inline-flex';
+
+      if (measurePoints.length === 2) {
+        const [a, b] = measurePoints;
+        const lineGeom = new THREE.BufferGeometry().setFromPoints([a, b]);
+        const line = new THREE.Line(lineGeom, new THREE.LineBasicMaterial({ color: 0xb7f36b }));
+        measureGroup.add(line);
+
+        const dist = a.distanceTo(b);
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        addLabel(`${dist.toFixed(2)} m`, mid, 'label-measure', measureGroup);
+        updateMeasureHud(dist);
+      } else {
+        updateMeasureHud();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = host.clientWidth / host.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(host.clientWidth, host.clientHeight);
+      labelRenderer.setSize(host.clientWidth, host.clientHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+      labelRenderer.render(scene, camera);
+    }
+    animate();
+    loadScans();
+  </script>
+</body>
+</html>
