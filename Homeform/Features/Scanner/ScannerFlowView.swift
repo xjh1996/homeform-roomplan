@@ -206,6 +206,11 @@ struct ScannerFlowView: View {
                     .disabled(savedModelURL != nil)
 
                     if let savedModelURL {
+                        if let savedProject, let sizeText = store.formattedSize(for: savedProject) {
+                            Text("本机文件大小：\(sizeText)（含 USDZ 模型、JSON 与实景帧）")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(HomeStyle.muted)
+                        }
                         Button(action: syncToComputer) {
                             HStack(spacing: 8) {
                                 if isSyncing { ProgressView() } else { Image(systemName: "icloud.and.arrow.up") }

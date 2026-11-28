@@ -30,7 +30,8 @@ enum LanSyncService {
         room: RoomProject,
         usdzURL: URL?,
         jsonURL: URL?,
-        framesFolderURL: URL? = nil
+        framesFolderURL: URL? = nil,
+        meshURL: URL? = nil
     ) async throws {
         let trimmed = serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -42,7 +43,8 @@ enum LanSyncService {
 
         let usdzData = usdzURL.flatMap { try? Data(contentsOf: $0) }
         let jsonData = jsonURL.flatMap { try? Data(contentsOf: $0) }
-        guard usdzData != nil || jsonData != nil else {
+        let meshData = meshURL.flatMap { try? Data(contentsOf: $0) }
+        guard usdzData != nil || jsonData != nil || meshData != nil else {
             throw LanSyncError.missingFiles
         }
 
@@ -59,6 +61,9 @@ enum LanSyncService {
         }
         if let jsonData {
             appendFile(&body, boundary: boundary, name: "roomJson", filename: room.jsonFileName ?? "room.json", mimeType: "application/json", data: jsonData)
+        }
+        if let meshData {
+            appendFile(&body, boundary: boundary, name: "mesh", filename: room.meshFileName ?? "lidar_mesh.ply", mimeType: "application/octet-stream", data: meshData)
         }
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
 

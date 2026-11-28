@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from init_ply import prepare_brush_dataset, prune_splat_ply
+from mesh_texturer import build_colored_glb_from_lidar_mesh
 from usdz_parser import parse_roomplan_usdz
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -79,6 +80,8 @@ def _build_scan_summary(scan_dir: Path) -> dict[str, Any] | None:
     scan_id = scan_dir.name
     usdz_exists = (scan_dir / "model.usdz").exists()
     json_exists = (scan_dir / "room.json").exists()
+    mesh_exists = (scan_dir / "lidar_mesh.ply").exists()
+    glb_exists = (scan_dir / "mesh.glb").exists()
     splat_file = _find_splat_filename(scan_dir)
     dataset_images_dir = scan_dir / "dataset" / "images"
     frames_count = meta.get("framesCount", 0)
@@ -96,11 +99,14 @@ def _build_scan_summary(scan_dir: Path) -> dict[str, Any] | None:
         "sections": meta.get("sections", []),
         "hasUsdz": usdz_exists,
         "hasJson": json_exists,
+        "hasLidarMesh": mesh_exists,
+        "hasGlb": glb_exists,
         "hasFrames": has_frames,
         "framesCount": frames_count,
         "hasSplat": splat_file is not None,
         "usdzUrl": f"/scans/{scan_id}/model.usdz" if usdz_exists else None,
         "jsonUrl": f"/scans/{scan_id}/room.json" if json_exists else None,
+        "glbUrl": f"/scans/{scan_id}/mesh.glb" if glb_exists else None,
         "splatUrl": f"/scans/{scan_id}/{splat_file}" if splat_file else None,
     }
 
@@ -125,6 +131,8 @@ def save_scan(
     usdz_bytes: bytes | None,
     room_json_bytes: bytes | None,
     splat_file: tuple[str, bytes] | None = None,
+    mesh_bytes: bytes | None = None,
+    glb_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     SCANS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -134,6 +142,12 @@ def save_scan(
 
     if usdz_bytes:
         (scan_dir / "model.usdz").write_bytes(usdz_bytes)
+
+    if mesh_bytes:
+        (scan_dir / "lidar_mesh.ply").write_bytes(mesh_bytes)
+
+    if glb_bytes:
+        (scan_dir / "mesh.glb").write_bytes(glb_bytes)
 
     if splat_file and splat_file[1]:
         ext = Path(splat_file[0]).suffix.lower()
@@ -402,7 +416,7 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Invalid scan path"}, HTTPStatus.BAD_REQUEST)
                 return
             _, scan_id, filename = parts
-            allowed_files = ("model.usdz", "room.json", "meta.json", "splat.ply", "splat.splat")
+            allowed_files = ("model.usdz", "room.json", "meta.json", "splat.ply", "splat.splat", "lidar_mesh.ply", "mesh.glb")
             if not SAFE_ID_RE.match(scan_id) or filename not in allowed_files:
                 self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                 return
@@ -412,6 +426,8 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 return
             if filename.endswith(".usdz"):
                 ctype = "model/vnd.usdz+zip"
+            elif filename.endswith(".glb"):
+                ctype = "model/gltf-binary"
             elif filename.endswith(".json"):
                 ctype = "application/json; charset=utf-8"
             else:
@@ -436,6 +452,9 @@ class HomeformHandler(BaseHTTPRequestHandler):
             if parts[3] == "reconstruct":
                 self._handle_reconstruct(scan_id)
                 return
+            if parts[3] == "bake-mesh":
+                self._handle_bake_mesh(scan_id)
+                return
 
         self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
@@ -451,12 +470,16 @@ class HomeformHandler(BaseHTTPRequestHandler):
         usdz_list = files.get("usdz", [])
         json_list = files.get("roomJson", [])
         splat_list = files.get("splat", [])
+        mesh_list = files.get("mesh", [])
+        glb_list = files.get("glb", [])
         usdz_bytes = usdz_list[0][1] if usdz_list and usdz_list[0][1] else None
         json_bytes = json_list[0][1] if json_list and json_list[0][1] else None
         splat_file = splat_list[0] if splat_list and splat_list[0][1] else None
+        mesh_bytes = mesh_list[0][1] if mesh_list and mesh_list[0][1] else None
+        glb_bytes = glb_list[0][1] if glb_list and glb_list[0][1] else None
 
-        if not usdz_bytes and not json_bytes and not splat_file:
-            self._send_json({"error": "Missing usdz, roomJson, or splat file"}, HTTPStatus.BAD_REQUEST)
+        if not usdz_bytes and not json_bytes and not splat_file and not mesh_bytes and not glb_bytes:
+            self._send_json({"error": "Missing model file"}, HTTPStatus.BAD_REQUEST)
             return
 
         area_val: float | None = None
@@ -473,6 +496,8 @@ class HomeformHandler(BaseHTTPRequestHandler):
             usdz_bytes=usdz_bytes,
             room_json_bytes=json_bytes,
             splat_file=splat_file,
+            mesh_bytes=mesh_bytes,
+            glb_bytes=glb_bytes,
         )
         self._send_json({"ok": True, "id": scan["id"], "scan": scan}, HTTPStatus.CREATED)
 
@@ -515,7 +540,28 @@ class HomeformHandler(BaseHTTPRequestHandler):
             meta["framesCount"] = len(list(images_dir.glob("*")))
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        self._send_json({"ok": True, "savedFrames": saved_count, "scan": _build_scan_summary(scan_dir)})
+        mesh_ply = scan_dir / "lidar_mesh.ply"
+        bake_info = None
+        if mesh_ply.exists():
+            try:
+                bake_info = build_colored_glb_from_lidar_mesh(mesh_ply, dataset_dir, scan_dir / "mesh.glb")
+            except Exception as exc:
+                print(f"[warn] auto GLB bake failed for {scan_id}: {exc}")
+
+        self._send_json({"ok": True, "savedFrames": saved_count, "bakedGlb": bake_info, "scan": _build_scan_summary(scan_dir)})
+
+    def _handle_bake_mesh(self, scan_id: str) -> None:
+        scan_dir = SCANS_DIR / scan_id
+        mesh_ply = scan_dir / "lidar_mesh.ply"
+        dataset_dir = scan_dir / "dataset"
+        if not mesh_ply.exists():
+            self._send_json({"error": "该扫描缺少 LiDAR 网格数据"}, HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            info = build_colored_glb_from_lidar_mesh(mesh_ply, dataset_dir, scan_dir / "mesh.glb")
+            self._send_json({"ok": True, "bakedGlb": info, "scan": _build_scan_summary(scan_dir)})
+        except Exception as exc:
+            self._send_json({"error": f"贴图烘焙失败：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def _handle_reconstruct(self, scan_id: str) -> None:
         scan_dir = SCANS_DIR / scan_id

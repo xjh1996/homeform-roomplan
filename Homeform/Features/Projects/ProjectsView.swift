@@ -30,6 +30,11 @@ struct ProjectsView: View {
                     let url = store.modelURL(folder)
                     return FileManager.default.fileExists(atPath: url.path) ? url : nil
                 }()
+                let meshURL: URL? = {
+                    guard let filename = room.meshFileName else { return nil }
+                    let url = store.modelURL(filename)
+                    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+                }()
 
                 HStack(spacing: 10) {
                     Button {
@@ -44,9 +49,15 @@ struct ProjectsView: View {
                                     .font(.system(size: 10)).foregroundStyle(HomeStyle.muted)
                             }
                             Spacer()
-                            if let area = room.areaSquareMeters {
-                                Text("\(area.formatted(.number.precision(.fractionLength(1)))) m²")
-                                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(HomeStyle.muted)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                if let area = room.areaSquareMeters {
+                                    Text("\(area.formatted(.number.precision(.fractionLength(1)))) m²")
+                                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(HomeStyle.muted)
+                                }
+                                if let sizeText = store.formattedSize(for: room) {
+                                    Text(sizeText)
+                                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(HomeStyle.deepGreen)
+                                }
                             }
                         }
                         .padding(.vertical, 4)
@@ -54,9 +65,9 @@ struct ProjectsView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if usdzURL != nil || jsonURL != nil {
+                    if usdzURL != nil || jsonURL != nil || meshURL != nil {
                         Button {
-                            syncRoom(room, usdzURL: usdzURL, jsonURL: jsonURL, framesURL: framesURL)
+                            syncRoom(room, usdzURL: usdzURL, jsonURL: jsonURL, framesURL: framesURL, meshURL: meshURL)
                         } label: {
                             if syncingRoomID == room.id {
                                 ProgressView().frame(width: 31, height: 31)
@@ -86,6 +97,13 @@ struct ProjectsView: View {
                 .listRowBackground(Color.white)
             }
             .onDelete(perform: store.delete)
+            if !store.rooms.isEmpty {
+                Section {} footer: {
+                    Text("本机模型与实景帧共占用：\(store.formattedTotalStorage())")
+                        .font(.system(size: 11))
+                        .foregroundStyle(HomeStyle.muted)
+                }
+            }
         }
         .scrollContentBackground(.hidden).background(HomeStyle.background)
         .navigationTitle("空间模型").navigationBarTitleDisplayMode(.inline)
@@ -95,7 +113,7 @@ struct ProjectsView: View {
         } message: { Text(syncAlertMessage ?? "") }
     }
 
-    private func syncRoom(_ room: RoomProject, usdzURL: URL?, jsonURL: URL?, framesURL: URL?) {
+    private func syncRoom(_ room: RoomProject, usdzURL: URL?, jsonURL: URL?, framesURL: URL?, meshURL: URL?) {
         syncingRoomID = room.id
         Task {
             do {
@@ -104,7 +122,8 @@ struct ProjectsView: View {
                     room: room,
                     usdzURL: usdzURL,
                     jsonURL: jsonURL,
-                    framesFolderURL: framesURL
+                    framesFolderURL: framesURL,
+                    meshURL: meshURL
                 )
                 syncAlertMessage = "「\(room.name)」已同步到电脑工作台。"
             } catch {

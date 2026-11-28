@@ -101,10 +101,12 @@ private struct StatCard: View {
 }
 
 struct RoomRow: View {
+    @EnvironmentObject private var store: ProjectStore
     let room: RoomProject
     var body: some View {
         HStack(spacing: 11) {
-            Image(systemName: "square.3.layers.3d").font(.system(size: 17)).foregroundStyle(HomeStyle.deepGreen)
+            Image(systemName: room.meshFileName != nil && room.modelFileName == nil ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
+                .font(.system(size: 17)).foregroundStyle(HomeStyle.deepGreen)
                 .frame(width: 42, height: 42).background(HomeStyle.paleGreen, in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(room.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(HomeStyle.ink)
@@ -112,15 +114,31 @@ struct RoomRow: View {
                     .font(.system(size: 10)).foregroundStyle(HomeStyle.muted)
             }
             Spacer()
-            if let area = room.areaSquareMeters { Text("\(area.formatted(.number.precision(.fractionLength(1)))) m²").font(.system(size: 9, design: .monospaced)).foregroundStyle(HomeStyle.muted) }
+            VStack(alignment: .trailing, spacing: 3) {
+                if let area = room.areaSquareMeters {
+                    Text("\(area.formatted(.number.precision(.fractionLength(1)))) m²")
+                        .font(.system(size: 9, design: .monospaced)).foregroundStyle(HomeStyle.muted)
+                }
+                if let sizeText = store.formattedSize(for: room) {
+                    Text(sizeText)
+                        .font(.system(size: 9, design: .monospaced)).foregroundStyle(HomeStyle.deepGreen)
+                }
+            }
         }.padding(.horizontal, 15).padding(.vertical, 11)
     }
 }
 
 struct NewScanSheet: View {
+    enum ScanMode: String, CaseIterable, Identifiable {
+        case mesh = "实景网格 (LiDAR GLB)"
+        case roomPlan = "户型结构 (RoomPlan)"
+        var id: String { rawValue }
+    }
+
     @Environment(\.dismiss) private var dismiss
     let homeName: String
     @State private var roomName = "客厅"
+    @State private var scanMode: ScanMode = .mesh
     @State private var startScanner = false
 
     var body: some View {
@@ -128,19 +146,29 @@ struct NewScanSheet: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("开始新的空间扫描").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(HomeStyle.ink)
-                    Text("扫描完成后，你可以查看房间结构并导出 USDZ 3D 模型。")
+                    Text(scanMode == .mesh
+                         ? "直接采集 LiDAR 真实三角网格 + 实拍照片，传到电脑秒出带贴图的游戏级 .glb 模型。"
+                         : "识别墙体、门窗与家具布局，并同步采集彩色关键帧。")
                         .font(.system(size: 12)).foregroundStyle(HomeStyle.muted).lineSpacing(3)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("项目").font(.system(size: 11, weight: .semibold)).foregroundStyle(HomeStyle.muted)
+                    Text("扫描模式").font(.system(size: 11, weight: .semibold)).foregroundStyle(HomeStyle.muted)
+                    Picker("扫描模式", selection: $scanMode) {
+                        ForEach(ScanMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text("项目").font(.system(size: 11, weight: .semibold)).foregroundStyle(HomeStyle.muted).padding(.top, 4)
                     Text(homeName).font(.system(size: 14, weight: .medium)).padding(13).frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: 12))
-                    Text("房间名称").font(.system(size: 11, weight: .semibold)).foregroundStyle(HomeStyle.muted).padding(.top, 7)
+                    Text("房间名称").font(.system(size: 11, weight: .semibold)).foregroundStyle(HomeStyle.muted).padding(.top, 4)
                     TextField("例如：客厅", text: $roomName).padding(13).background(.white, in: RoundedRectangle(cornerRadius: 12))
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     Label("支持 LiDAR 的 iPhone 或 iPad", systemImage: "sensor.tag.radiowaves.forward")
                     Label("光线充足，缓慢移动", systemImage: "lightbulb")
-                    Label("围绕房间完整扫描一周", systemImage: "arrow.triangle.2.circlepath")
+                    Label(scanMode == .mesh ? "绕家具与墙面扫描，实时彩色网格包住即可" : "围绕房间完整扫描一周", systemImage: "arrow.triangle.2.circlepath")
                 }.font(.system(size: 12)).foregroundStyle(HomeStyle.deepGreen).padding(15).frame(maxWidth: .infinity, alignment: .leading).background(HomeStyle.paleGreen, in: RoundedRectangle(cornerRadius: 14))
                 Spacer()
                 Button { startScanner = true } label: {
@@ -151,7 +179,12 @@ struct NewScanSheet: View {
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { dismiss() }.foregroundStyle(HomeStyle.deepGreen) } }
                 .fullScreenCover(isPresented: $startScanner) {
                     let trimmed = roomName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    ScannerFlowView(homeName: homeName, initialRoomName: trimmed.isEmpty ? "客厅" : trimmed)
+                    let resolvedName = trimmed.isEmpty ? "客厅" : trimmed
+                    if scanMode == .mesh {
+                        MeshScannerView(homeName: homeName, initialRoomName: resolvedName)
+                    } else {
+                        ScannerFlowView(homeName: homeName, initialRoomName: resolvedName)
+                    }
                 }
         }
         .presentationDetents([.large])

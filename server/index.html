@@ -378,9 +378,9 @@
       </div>
 
       <div class="upload-box">
-        <input type="file" id="file-input" accept=".usdz,.json,.ply,.splat" multiple hidden />
-        <button class="btn btn-primary" id="upload-btn">上传 .usdz / .json / .ply/.splat</button>
-        <div style="font-size:11px;color:var(--muted)" id="upload-status">支持 iPhone App 同步、或直接上传彩色点云/3DGS</div>
+        <input type="file" id="file-input" accept=".usdz,.json,.ply,.splat,.glb" multiple hidden />
+        <button class="btn btn-primary" id="upload-btn">上传 .usdz / .glb / .json / .ply</button>
+        <div style="font-size:11px;color:var(--muted)" id="upload-status">支持 iPhone App 同步，或上传 LiDAR 实体网格/3DGS</div>
       </div>
 
       <div class="scan-list" id="scan-list"></div>
@@ -400,7 +400,8 @@
         <button class="btn" id="top-view-btn">2D 俯视</button>
         <button class="btn" id="measure-btn">两点测距</button>
         <button class="btn" id="clear-measure-btn" style="display:none">清除测距</button>
-        <button class="btn active" id="splat-btn" style="display:none">实景彩模</button>
+        <button class="btn active" id="glb-btn" style="display:none">实体彩模(GLB)</button>
+        <button class="btn active" id="splat-btn" style="display:none">3DGS 彩模</button>
         <button class="btn active" id="struct-btn">结构白模</button>
         <button class="btn active" id="furniture-btn">显示家具</button>
         <button class="btn" id="wall-dim-btn">墙体尺寸</button>
@@ -433,6 +434,7 @@
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
     import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
     import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
@@ -473,11 +475,12 @@
     scene.add(grid);
 
     const modelGroup = new THREE.Group();
+    const glbGroup = new THREE.Group();
     const furnitureGroup = new THREE.Group();
     const labelGroup = new THREE.Group();
     const wallDimGroup = new THREE.Group();
     const measureGroup = new THREE.Group();
-    scene.add(modelGroup, furnitureGroup, labelGroup, wallDimGroup, measureGroup);
+    scene.add(modelGroup, glbGroup, furnitureGroup, labelGroup, wallDimGroup, measureGroup);
 
     let splatViewer = null;
     let scans = [];
@@ -486,6 +489,7 @@
     let modelCenter = new THREE.Vector3();
     let modelRadius = 6;
     let wireframeMode = false;
+    let showGlb = true;
     let showSplat = true;
     let showStructure = true;
     let showFurniture = true;
@@ -611,6 +615,7 @@
     function fitCamera() {
       const box = new THREE.Box3();
       if (modelGroup.children.length > 0) box.expandByObject(modelGroup);
+      if (glbGroup.children.length > 0) box.expandByObject(glbGroup);
       if (furnitureGroup.children.length > 0) box.expandByObject(furnitureGroup);
       if (box.isEmpty()) {
         modelCenter.set(0, 0, 0);
@@ -770,6 +775,26 @@
       fitCamera();
     }
 
+    async function loadGlb(url) {
+      clearGroup(glbGroup);
+      const glbBtn = document.getElementById('glb-btn');
+      glbBtn.style.display = 'inline-flex';
+      const loader = new GLTFLoader();
+      const gltf = await loader.loadAsync(url);
+      glbGroup.add(gltf.scene);
+      glbGroup.visible = showGlb;
+      gltf.scene.traverse(child => {
+        if (child.isMesh) {
+          if (child.material) child.material.wireframe = wireframeMode;
+          pickables.push(child);
+        }
+      });
+      document.getElementById('empty-state').style.display = 'none';
+      if (modelGroup.children.length === 0) {
+        fitCamera();
+      }
+    }
+
     async function selectScan(scanId) {
       activeScanId = scanId;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
@@ -779,11 +804,13 @@
 
       renderDetails(scan);
       disposeSplat();
+      clearGroup(glbGroup);
+      document.getElementById('glb-btn').style.display = 'none';
 
       if (scan.jsonUrl) {
         const res = await fetch(scan.jsonUrl);
         const data = await res.json();
-        renderRoomJson(data, scan.hasSplat);
+        renderRoomJson(data, scan.hasSplat || scan.hasGlb);
       } else if (scan.usdzUrl) {
         await renderUsdzFallback(scan.usdzUrl);
       } else {
@@ -791,8 +818,13 @@
         clearGroup(furnitureGroup);
         clearGroup(labelGroup);
         clearGroup(wallDimGroup);
+        clearMeasurements();
+        pickables.length = 0;
       }
 
+      if (scan.glbUrl) {
+        loadGlb(scan.glbUrl).catch(err => console.error('GLB load error:', err));
+      }
       if (scan.splatUrl) {
         loadSplat(scan.splatUrl).catch(err => console.error('Splat load error:', err));
       }
@@ -901,11 +933,25 @@
       if (scan.jsonUrl) {
         actions.push(`<a class="btn" href="${scan.jsonUrl}" download="${scan.id}.json">JSON</a>`);
       }
+      if (scan.glbUrl) {
+        actions.push(`<a class="btn" href="${scan.glbUrl}" download="${scan.id}.glb">实体 GLB</a>`);
+      }
+      if (scan.hasLidarMesh && scan.hasFrames) {
+        actions.push(`<button class="btn" id="rebake-btn">重烘 GLB</button>`);
+      }
       if (scan.splatUrl) {
         actions.push(`<a class="btn" href="${scan.splatUrl}" download="${scan.id}.ply">彩模 PLY</a>`);
       }
       actions.push(`<button class="btn btn-danger" id="delete-scan-btn">删除</button>`);
       document.getElementById('actions-row').innerHTML = actions.join('');
+
+      document.getElementById('rebake-btn')?.addEventListener('click', async e => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = '烘焙中…';
+        await fetch(`/api/scans/${scan.id}/bake-mesh`, { method: 'POST' });
+        await loadScans(true);
+      });
 
       document.getElementById('delete-scan-btn')?.addEventListener('click', async () => {
         await fetch(`/api/scans/${scan.id}`, { method: 'DELETE' });
@@ -944,8 +990,9 @@
             </div>
             <div class="badge-row">
               ${s.hasJson ? '<span class="mini-badge">结构尺寸</span>' : ''}
+              ${s.hasGlb ? '<span class="mini-badge ok">LiDAR 实体 GLB</span>' : ''}
               ${s.hasFrames ? `<span class="mini-badge">${s.framesCount} 实景帧</span>` : ''}
-              ${s.hasSplat ? '<span class="mini-badge ok">3DGS 实景彩模</span>' : ''}
+              ${s.hasSplat ? '<span class="mini-badge ok">3DGS 彩模</span>' : ''}
             </div>
           </div>
         `;
@@ -980,13 +1027,14 @@
       statusEl.textContent = '正在上传并解析...';
 
       const form = new FormData();
-      let baseName = files[0].name.replace(/\.(usdz|json|ply|splat)$/i, '');
+      let baseName = files[0].name.replace(/\.(usdz|json|ply|splat|glb)$/i, '');
       form.append('name', baseName);
       form.append('homeName', '我的家');
       for (const f of files) {
         const lower = f.name.toLowerCase();
         if (lower.endsWith('.usdz')) form.append('usdz', f);
         else if (lower.endsWith('.json')) form.append('roomJson', f);
+        else if (lower.endsWith('.glb')) form.append('glb', f);
         else if (lower.endsWith('.ply') || lower.endsWith('.splat')) form.append('splat', f);
       }
       const res = await fetch('/api/upload', { method: 'POST', body: form });
@@ -1011,6 +1059,12 @@
       e.currentTarget.classList.toggle('active', measureMode);
       renderer.domElement.style.cursor = measureMode ? 'crosshair' : 'default';
       updateMeasureHud();
+    });
+
+    document.getElementById('glb-btn').addEventListener('click', e => {
+      showGlb = !showGlb;
+      e.currentTarget.classList.toggle('active', showGlb);
+      glbGroup.visible = showGlb;
     });
 
     document.getElementById('splat-btn').addEventListener('click', e => {
@@ -1046,7 +1100,7 @@
     document.getElementById('wireframe-btn').addEventListener('click', e => {
       wireframeMode = !wireframeMode;
       e.currentTarget.classList.toggle('active', wireframeMode);
-      [modelGroup, furnitureGroup].forEach(g => {
+      [modelGroup, glbGroup, furnitureGroup].forEach(g => {
         g.traverse(child => {
           if (child.isMesh && child.material) child.material.wireframe = wireframeMode;
         });

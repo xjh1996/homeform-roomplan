@@ -9,6 +9,7 @@ struct RoomProject: Identifiable, Codable, Equatable {
     var modelFileName: String?
     var jsonFileName: String? = nil
     var framesFolderName: String? = nil
+    var meshFileName: String? = nil
     var status: Status = .complete
 
     enum Status: String, Codable { case complete, needsReview }
