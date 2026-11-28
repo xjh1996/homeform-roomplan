@@ -25,7 +25,7 @@ jobs:
             -target Homeform \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -34,7 +34,7 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p build/ipa/Payload
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/Homeform.app build/ipa/Payload/
+          cp -R build/Release-iphoneos/Homeform.app build/ipa/Payload/
           (cd build/ipa && zip -r -y ../Homeform-unsigned.ipa Payload)
           ls -lh build/Homeform-unsigned.ipa
 
