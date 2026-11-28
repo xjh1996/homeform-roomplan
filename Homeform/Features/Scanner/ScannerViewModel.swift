@@ -62,7 +62,7 @@ final class ScannerViewModel: NSObject, ObservableObject, RoomCaptureSessionDele
         }
     }
 
-    nonisolated func captureSession(_ session: RoomCaptureSession, didEndWith data: RoomCaptureSession.CaptureData, error: Error?) {
+    nonisolated func captureSession(_ session: RoomCaptureSession, didEndWith data: CapturedRoomData, error: Error?) {
         Task { @MainActor in
             guard !self.isCancelled else { return }
             self.isScanning = false
