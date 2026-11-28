@@ -12,6 +12,8 @@ from typing import Any
 
 from PIL import Image, ImageFilter, ImageStat
 
+from mesh_texturer import _read_lidar_ply
+
 
 def _transform_local_point(lx: float, ly: float, lz: float, m: list[float]) -> tuple[float, float, float]:
     return (
@@ -292,14 +294,29 @@ def prepare_brush_dataset(scan_dir: Path) -> Path:
     out_transforms = dict(transforms)
     out_transforms["frames"] = filtered_frames
 
+    lidar_mesh_path = scan_dir / "lidar_mesh.ply"
     room_json_path = scan_dir / "room.json"
-    if room_json_path.exists() and filtered_frames:
+    pts: list[tuple[float, float, float]] = []
+
+    if lidar_mesh_path.exists() and filtered_frames:
+        try:
+            mesh_verts, _, _ = _read_lidar_ply(lidar_mesh_path)
+            if len(mesh_verts) > 60000:
+                step = max(1, len(mesh_verts) // 60000)
+                pts = mesh_verts[::step][:60000]
+            else:
+                pts = mesh_verts
+        except Exception as exc:
+            print(f"[warn] failed to read lidar_mesh.ply for init.ply: {exc}")
+
+    if not pts and room_json_path.exists() and filtered_frames:
         room_data = json.loads(room_json_path.read_text(encoding="utf-8"))
         pts = _sample_room_points(room_data, target_total=35000)
-        if pts:
-            colors = _colorize_points(pts, out_transforms, train_dir)
-            _write_ply(train_dir / "init.ply", pts, colors)
-            out_transforms["ply_file_path"] = "init.ply"
+
+    if pts:
+        colors = _colorize_points(pts, out_transforms, train_dir)
+        _write_ply(train_dir / "init.ply", pts, colors)
+        out_transforms["ply_file_path"] = "init.ply"
 
     (train_dir / "transforms.json").write_text(
         json.dumps(out_transforms, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -307,13 +324,27 @@ def prepare_brush_dataset(scan_dir: Path) -> Path:
     return train_dir
 
 
-def prune_splat_ply(ply_path: Path, room_json_path: Path, margin: float = 0.45) -> tuple[int, int]:
-    """Remove outlier Gaussian splats outside the RoomPlan room bounding box."""
-    if not ply_path.exists() or not room_json_path.exists():
+def prune_splat_ply(
+    ply_path: Path,
+    room_json_path: Path,
+    lidar_mesh_path: Path | None = None,
+    margin: float = 0.35,
+) -> tuple[int, int]:
+    """Remove outlier Gaussian splats outside the LiDAR mesh or RoomPlan bounding box."""
+    if not ply_path.exists():
         return 0, 0
 
-    room_data = json.loads(room_json_path.read_text(encoding="utf-8"))
-    pts = _sample_room_points(room_data, target_total=4000)
+    pts: list[tuple[float, float, float]] = []
+    if lidar_mesh_path and lidar_mesh_path.exists():
+        try:
+            pts, _, _ = _read_lidar_ply(lidar_mesh_path)
+        except Exception:
+            pts = []
+
+    if not pts and room_json_path.exists():
+        room_data = json.loads(room_json_path.read_text(encoding="utf-8"))
+        pts = _sample_room_points(room_data, target_total=4000)
+
     if not pts:
         return 0, 0
 

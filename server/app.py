@@ -299,7 +299,12 @@ def _run_brush_job(scan_id: str, total_steps: int) -> None:
                     _update_job(scan_id, logTail=list(tail))
         code = proc.wait()
         if code == 0 and temp_ply.exists():
-            before_n, after_n = prune_splat_ply(temp_ply, scan_dir / "room.json", margin=0.45)
+            before_n, after_n = prune_splat_ply(
+                temp_ply,
+                scan_dir / "room.json",
+                lidar_mesh_path=scan_dir / "lidar_mesh.ply",
+                margin=0.35,
+            )
             shutil.move(str(temp_ply), str(out_ply))
             prune_note = f" · 裁剪噪点 {before_n}→{after_n}" if before_n > 0 else ""
             _update_job(

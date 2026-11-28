@@ -775,20 +775,35 @@
       fitCamera();
     }
 
-    async function loadGlb(url) {
+    function applyGlbVisibility() {
+      document.getElementById('glb-btn').classList.toggle('active', showGlb);
+      glbGroup.visible = true; // Keep in raycast tree so 2-point measure always snaps to real LiDAR surfaces
+      glbGroup.traverse(child => {
+        if (child.isMesh && child.material) {
+          child.material.colorWrite = showGlb;
+          child.material.depthWrite = showGlb;
+          child.material.transparent = !showGlb;
+          child.material.opacity = showGlb ? 1.0 : 0.0;
+          child.material.wireframe = wireframeMode;
+          child.material.needsUpdate = true;
+        }
+      });
+    }
+
+    async function loadGlb(url, defaultVisible = true) {
       clearGroup(glbGroup);
       const glbBtn = document.getElementById('glb-btn');
       glbBtn.style.display = 'inline-flex';
+      showGlb = defaultVisible;
       const loader = new GLTFLoader();
       const gltf = await loader.loadAsync(url);
       glbGroup.add(gltf.scene);
-      glbGroup.visible = showGlb;
       gltf.scene.traverse(child => {
         if (child.isMesh) {
-          if (child.material) child.material.wireframe = wireframeMode;
           pickables.push(child);
         }
       });
+      applyGlbVisibility();
       document.getElementById('empty-state').style.display = 'none';
       if (modelGroup.children.length === 0) {
         fitCamera();
@@ -823,7 +838,7 @@
       }
 
       if (scan.glbUrl) {
-        loadGlb(scan.glbUrl).catch(err => console.error('GLB load error:', err));
+        loadGlb(scan.glbUrl, !scan.hasSplat).catch(err => console.error('GLB load error:', err));
       }
       if (scan.splatUrl) {
         loadSplat(scan.splatUrl).catch(err => console.error('Splat load error:', err));
@@ -1063,8 +1078,7 @@
 
     document.getElementById('glb-btn').addEventListener('click', e => {
       showGlb = !showGlb;
-      e.currentTarget.classList.toggle('active', showGlb);
-      glbGroup.visible = showGlb;
+      applyGlbVisibility();
     });
 
     document.getElementById('splat-btn').addEventListener('click', e => {
