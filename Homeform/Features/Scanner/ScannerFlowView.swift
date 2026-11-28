@@ -84,23 +84,75 @@ struct ScannerFlowView: View {
 
             RoomCaptureContainer(captureView: viewModel.captureView)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(alignment: .topLeading) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("LiDAR · ROOMPLAN", systemImage: "viewfinder")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        Text(viewModel.trackingMessage).font(.system(size: 11))
+                .overlay {
+                    GeometryReader { geo in
+                        ForEach(viewModel.coverage.projectedMissingMarkers) { marker in
+                            let color: Color = marker.isPartial ? Color(hex: 0xF4C542) : Color(hex: 0xFF6B4A)
+                            VStack(spacing: 3) {
+                                Circle()
+                                    .stroke(color, lineWidth: 2.5)
+                                    .background(Circle().fill(color.opacity(0.22)))
+                                    .frame(width: 24, height: 24)
+                                Text(marker.isPartial ? "待补" : "缺彩")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(color.opacity(0.92), in: Capsule())
+                            }
+                            .position(x: marker.normX * geo.size.width, y: marker.normY * geo.size.height)
+                        }
                     }
-                    .foregroundStyle(.white).padding(12)
-                    .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 10)).padding(12)
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("彩色覆盖 \(viewModel.coverage.coveragePercent)%")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                            if viewModel.coverage.missingCount > 0 {
+                                Text("缺 \(viewModel.coverage.missingCount) 处")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Color(hex: 0xFF8A70))
+                            }
+                        }
+                        GeometryReader { barGeo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.18))
+                                Capsule()
+                                    .fill(viewModel.coverage.coveragePercent >= 80 ? HomeStyle.green : Color(hex: 0xF4C542))
+                                    .frame(width: barGeo.size.width * CGFloat(viewModel.coverage.coveragePercent) / 100.0)
+                            }
+                        }
+                        .frame(height: 5)
+                        Text(viewModel.coverage.guidanceText ?? viewModel.trackingMessage)
+                            .font(.system(size: 11, weight: .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if viewModel.coverage.wallCount > 0 {
+                            Text("已建模 \(viewModel.coverage.wallCount)墙 · \(viewModel.coverage.doorCount)门 · \(viewModel.coverage.windowCount)窗 · \(viewModel.coverage.objectCount)物")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
+                    }
+                    .frame(maxWidth: 196, alignment: .leading)
+                    .foregroundStyle(.white).padding(11)
+                    .background(.black.opacity(0.56), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(12)
+                }
+                .overlay(alignment: .topTrailing) {
+                    CoverageMiniMapView(snapshot: viewModel.coverage)
+                        .padding(12)
                 }
                 .overlay(alignment: .bottom) {
                     HStack(spacing: 7) {
-                        Circle().fill(HomeStyle.green).frame(width: 7, height: 7)
-                        Text(viewModel.isProcessing ? "正在生成模型…" : "\(roomName) · 正在扫描 · 已采 \(viewModel.capturedKeyframeCount) 帧")
+                        Circle().fill(viewModel.coverage.missingCount == 0 && viewModel.coverage.wallCount > 0 ? HomeStyle.green : Color(hex: 0xFF6B4A)).frame(width: 7, height: 7)
+                        Text(viewModel.isProcessing
+                             ? "正在生成模型…"
+                             : "\(roomName) · 建模覆盖 \(viewModel.coverage.coveragePercent)% · \(viewModel.capturedKeyframeCount) 帧")
                     }
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(.black.opacity(0.48), in: Capsule()).padding(.bottom, 16)
+                    .background(.black.opacity(0.54), in: Capsule()).padding(.bottom, 16)
                 }
                 .padding(.horizontal, 14)
                 .overlay {
@@ -254,5 +306,82 @@ struct ScannerFlowView: View {
         }
         let area = areas.reduce(0, +)
         return area > 1 && area < 500 ? area : nil
+    }
+}
+
+private struct CoverageMiniMapView: View {
+    let snapshot: LiveCoverageSnapshot
+
+    var body: some View {
+        VStack(spacing: 5) {
+            Canvas { context, size in
+                var points = snapshot.segments.flatMap { [$0.startXZ, $0.endXZ] }
+                if let cam = snapshot.cameraPosXZ {
+                    points.append(cam)
+                }
+                guard let minX = points.map(\.x).min(),
+                      let maxX = points.map(\.x).max(),
+                      let minZ = points.map(\.y).min(),
+                      let maxZ = points.map(\.y).max() else {
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    context.fill(Path(ellipseIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)), with: .color(.white))
+                    return
+                }
+
+                let padding: CGFloat = 14
+                let spanX = max(maxX - minX, 1.5)
+                let spanZ = max(maxZ - minZ, 1.5)
+                let availW = max(size.width - padding * 2, 1)
+                let availH = max(size.height - padding * 2, 1)
+                let scale = min(availW / spanX, availH / spanZ)
+                let midX = (minX + maxX) / 2
+                let midZ = (minZ + maxZ) / 2
+                let canvasCenter = CGPoint(x: size.width / 2, y: size.height / 2)
+
+                func map(_ p: CGPoint) -> CGPoint {
+                    CGPoint(x: canvasCenter.x + (p.x - midX) * scale,
+                            y: canvasCenter.y + (p.y - midZ) * scale)
+                }
+
+                for seg in snapshot.segments {
+                    var path = Path()
+                    path.move(to: map(seg.startXZ))
+                    path.addLine(to: map(seg.endXZ))
+                    let color: Color
+                    switch seg.level {
+                    case .missing: color = Color(hex: 0xFF6B4A)
+                    case .partial: color = Color(hex: 0xF4C542)
+                    case .covered: color = HomeStyle.green
+                    }
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                }
+
+                if let cam = snapshot.cameraPosXZ {
+                    let cp = map(cam)
+                    if let fwd = snapshot.cameraForwardXZ {
+                        let angle = atan2(fwd.y, fwd.x)
+                        let coneLen: CGFloat = 22
+                        var fov = Path()
+                        fov.move(to: cp)
+                        fov.addLine(to: CGPoint(x: cp.x + cos(angle - 0.45) * coneLen, y: cp.y + sin(angle - 0.45) * coneLen))
+                        fov.addLine(to: CGPoint(x: cp.x + cos(angle + 0.45) * coneLen, y: cp.y + sin(angle + 0.45) * coneLen))
+                        fov.closeSubpath()
+                        context.fill(fov, with: .color(.white.opacity(0.28)))
+                    }
+                    context.fill(Path(ellipseIn: CGRect(x: cp.x - 4, y: cp.y - 4, width: 8, height: 8)), with: .color(.white))
+                }
+            }
+            .frame(width: 108, height: 108)
+
+            HStack(spacing: 6) {
+                HStack(spacing: 2) { Circle().fill(Color(hex: 0xFF6B4A)).frame(width: 5, height: 5); Text("缺彩") }
+                HStack(spacing: 2) { Circle().fill(Color(hex: 0xF4C542)).frame(width: 5, height: 5); Text("待补") }
+                HStack(spacing: 2) { Circle().fill(HomeStyle.green).frame(width: 5, height: 5); Text("已采") }
+            }
+            .font(.system(size: 8, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+        }
+        .padding(8)
+        .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 12))
     }
 }

@@ -27,13 +27,19 @@ final class KeyframeCollector {
     private weak var arSession: ARSession?
     private var timer: Timer?
     private var stagingDir: URL?
-    private var lastTransform: simd_float4x4?
+    private var previousTickTransform: simd_float4x4?
+    private var lastCapturedTransform: simd_float4x4?
     private var recordedFrames: [TransformsFrame] = []
     private var intrinsicsRef: (flX: Double, flY: Double, cx: Double, cy: Double, w: Int, h: Int)?
     private var onCountChange: ((Int) -> Void)?
-    private let maxFrames = 90
+    private var onKeyframeCaptured: ((simd_float4x4, simd_float3x3, CGSize) -> Void)?
+    private let maxFrames = 110
 
-    func start(session: ARSession, onCountChange: @escaping (Int) -> Void) {
+    func start(
+        session: ARSession,
+        onCountChange: @escaping (Int) -> Void,
+        onKeyframeCaptured: ((simd_float4x4, simd_float3x3, CGSize) -> Void)? = nil
+    ) {
         stop()
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("homeform_frames_\(UUID().uuidString)", isDirectory: true)
@@ -42,13 +48,15 @@ final class KeyframeCollector {
 
         self.arSession = session
         self.stagingDir = tempDir
-        self.lastTransform = nil
+        self.previousTickTransform = nil
+        self.lastCapturedTransform = nil
         self.recordedFrames = []
         self.intrinsicsRef = nil
         self.onCountChange = onCountChange
+        self.onKeyframeCaptured = onKeyframeCaptured
         onCountChange(0)
 
-        let t = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+        let t = Timer.scheduledTimer(withTimeInterval: 0.30, repeats: true) { [weak self] _ in
             self?.tick()
         }
         self.timer = t
@@ -103,14 +111,21 @@ final class KeyframeCollector {
               let frame = session.currentFrame,
               let stagingDir else { return }
 
+        let current = frame.camera.transform
+        defer { previousTickTransform = current }
+
         if recordedFrames.count >= maxFrames { return }
         guard case .normal = frame.camera.trackingState else { return }
 
-        let current = frame.camera.transform
-        if let prev = lastTransform, !shouldCapture(from: prev, to: current) {
+        // Motion-stability gate: skip frames during rapid wrist movement to avoid motion blur
+        if let prevTick = previousTickTransform, isMovingTooFast(from: prevTick, to: current) {
             return
         }
-        lastTransform = current
+
+        if let prevCap = lastCapturedTransform, !shouldCapture(from: prevCap, to: current) {
+            return
+        }
+        lastCapturedTransform = current
 
         let index = recordedFrames.count
         let filename = String(format: "frame_%04d.jpg", index)
@@ -148,8 +163,8 @@ final class KeyframeCollector {
         ]
 
         recordedFrames.append(TransformsFrame(file_path: relPath, transform_matrix: matrix))
-        let count = recordedFrames.count
-        onCountChange?(count)
+        onCountChange?(recordedFrames.count)
+        onKeyframeCaptured?(current, intr, CGSize(width: origW, height: origH))
 
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
             .transformed(by: CGAffineTransform(scaleX: CGFloat(sx), y: CGFloat(sy)))
@@ -161,6 +176,17 @@ final class KeyframeCollector {
                 try? jpeg.write(to: outURL, options: .atomic)
             }
         }
+    }
+
+    private func isMovingTooFast(from a: simd_float4x4, to b: simd_float4x4) -> Bool {
+        let posA = simd_float3(a.columns.3.x, a.columns.3.y, a.columns.3.z)
+        let posB = simd_float3(b.columns.3.x, b.columns.3.y, b.columns.3.z)
+        if simd_distance(posA, posB) > 0.14 { return true }
+
+        let fwdA = simd_normalize(simd_float3(-a.columns.2.x, -a.columns.2.y, -a.columns.2.z))
+        let fwdB = simd_normalize(simd_float3(-b.columns.2.x, -b.columns.2.y, -b.columns.2.z))
+        let dot = min(1.0, max(-1.0, simd_dot(fwdA, fwdB)))
+        return acos(dot) > 0.18
     }
 
     private func shouldCapture(from a: simd_float4x4, to b: simd_float4x4) -> Bool {
