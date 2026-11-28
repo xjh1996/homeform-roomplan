@@ -286,6 +286,14 @@ class HomeformHandler(BaseHTTPRequestHandler):
             self._send_bytes(index_file.read_bytes(), "text/html; charset=utf-8")
             return
 
+        if path == "/logo.png":
+            logo_file = SERVER_DIR / "logo.png"
+            if not logo_file.exists():
+                self._send_json({"error": "logo.png not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_bytes(logo_file.read_bytes(), "image/png")
+            return
+
         if path == "/api/health":
             self._send_json(
                 {
