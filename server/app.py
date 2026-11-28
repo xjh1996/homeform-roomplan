@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
@@ -29,6 +30,7 @@ SCANS_DIR = ROOT_DIR / "scans"
 BRUSH_EXE = ROOT_DIR / "tools" / "brush" / "brush_app.exe"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 SAFE_IMG_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(jpg|jpeg|png)$", re.IGNORECASE)
+REFINE_RE = re.compile(r"Refine iter (\d+),\s*(\d+)\s*splats")
 
 JOBS_LOCK = threading.Lock()
 RECONSTRUCT_JOBS: dict[str, dict[str, Any]] = {}
@@ -180,6 +182,12 @@ def save_scan(
     return _build_scan_summary(scan_dir) or meta
 
 
+def _update_job(scan_id: str, **fields: Any) -> None:
+    with JOBS_LOCK:
+        job = RECONSTRUCT_JOBS.setdefault(scan_id, {})
+        job.update(fields)
+
+
 def _run_brush_job(scan_id: str, total_steps: int) -> None:
     scan_dir = SCANS_DIR / scan_id
     out_ply = scan_dir / "splat.ply"
@@ -189,7 +197,22 @@ def _run_brush_job(scan_id: str, total_steps: int) -> None:
 
     tail: deque[str] = deque(maxlen=25)
     try:
+        _update_job(
+            scan_id,
+            stage="preparing",
+            percent=5,
+            step=0,
+            totalSteps=total_steps,
+            splats=0,
+            message="正在筛选清晰帧并生成 LiDAR 初始点云…",
+        )
         train_dir = prepare_brush_dataset(scan_dir)
+        _update_job(
+            scan_id,
+            stage="loading",
+            percent=10,
+            message="正在加载数据集到 RTX 4070…",
+        )
         cmd = [
             str(BRUSH_EXE),
             str(train_dir),
@@ -208,6 +231,7 @@ def _run_brush_job(scan_id: str, total_steps: int) -> None:
             "--export-name",
             "splat_new.ply",
         ]
+        env = {**os.environ, "RUST_LOG": "brush_cli=info,brush_process=info"}
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -216,43 +240,83 @@ def _run_brush_job(scan_id: str, total_steps: int) -> None:
             encoding="utf-8",
             errors="replace",
             cwd=str(scan_dir),
+            env=env,
         )
         assert proc.stdout is not None
         for line in proc.stdout:
             clean = line.strip()
-            if clean:
-                tail.append(clean)
-                with JOBS_LOCK:
-                    if scan_id in RECONSTRUCT_JOBS:
-                        RECONSTRUCT_JOBS[scan_id]["logTail"] = list(tail)
+            if not clean:
+                continue
+            tail.append(clean)
+            if "Start training loop." in clean:
+                _update_job(
+                    scan_id,
+                    stage="training",
+                    percent=12,
+                    trainStartedAtEpoch=time.time(),
+                    message=f"RTX 4070 开始训练（共 {total_steps} 步）…",
+                    logTail=list(tail),
+                )
+            elif "Done training!" in clean:
+                _update_job(
+                    scan_id,
+                    stage="pruning",
+                    percent=96,
+                    step=total_steps,
+                    message="训练完成，正在裁剪外围噪点…",
+                    logTail=list(tail),
+                )
+            else:
+                m = REFINE_RE.search(clean)
+                if m:
+                    step = int(m.group(1))
+                    splats = int(m.group(2))
+                    pct = min(95, 12 + int(83 * step / max(1, total_steps)))
+                    _update_job(
+                        scan_id,
+                        stage="training",
+                        percent=pct,
+                        step=step,
+                        splats=splats,
+                        message=f"RTX 4070 训练中：{step} / {total_steps} 步 · {splats:,} 高斯点",
+                        logTail=list(tail),
+                    )
+                else:
+                    _update_job(scan_id, logTail=list(tail))
         code = proc.wait()
         if code == 0 and temp_ply.exists():
             before_n, after_n = prune_splat_ply(temp_ply, scan_dir / "room.json", margin=0.45)
             shutil.move(str(temp_ply), str(out_ply))
             prune_note = f" · 裁剪噪点 {before_n}→{after_n}" if before_n > 0 else ""
-            with JOBS_LOCK:
-                RECONSTRUCT_JOBS[scan_id] = {
-                    "status": "done",
-                    "message": f"RTX 4070 实景彩模重建完成（{total_steps} 步{prune_note}）",
-                    "logTail": list(tail),
-                    "finishedAt": datetime.now(timezone.utc).isoformat(),
-                }
+            _update_job(
+                scan_id,
+                status="done",
+                stage="done",
+                percent=100,
+                step=total_steps,
+                splats=after_n if after_n > 0 else before_n,
+                message=f"RTX 4070 实景彩模重建完成（{total_steps} 步{prune_note}）",
+                logTail=list(tail),
+                finishedAt=datetime.now(timezone.utc).isoformat(),
+            )
         else:
-            with JOBS_LOCK:
-                RECONSTRUCT_JOBS[scan_id] = {
-                    "status": "error",
-                    "message": f"Brush 重建失败（退出码 {code}）",
-                    "logTail": list(tail),
-                    "finishedAt": datetime.now(timezone.utc).isoformat(),
-                }
+            _update_job(
+                scan_id,
+                status="error",
+                stage="error",
+                message=f"Brush 重建失败（退出码 {code}）",
+                logTail=list(tail),
+                finishedAt=datetime.now(timezone.utc).isoformat(),
+            )
     except Exception as exc:
-        with JOBS_LOCK:
-            RECONSTRUCT_JOBS[scan_id] = {
-                "status": "error",
-                "message": f"启动 Brush 异常：{exc}",
-                "logTail": list(tail),
-                "finishedAt": datetime.now(timezone.utc).isoformat(),
-            }
+        _update_job(
+            scan_id,
+            status="error",
+            stage="error",
+            message=f"启动 Brush 异常：{exc}",
+            logTail=list(tail),
+            finishedAt=datetime.now(timezone.utc).isoformat(),
+        )
 
 
 class HomeformHandler(BaseHTTPRequestHandler):
@@ -319,7 +383,16 @@ class HomeformHandler(BaseHTTPRequestHandler):
             parts = path.strip("/").split("/")
             if len(parts) == 4 and SAFE_ID_RE.match(parts[2]):
                 with JOBS_LOCK:
-                    job = RECONSTRUCT_JOBS.get(parts[2], {"status": "idle"})
+                    job = dict(RECONSTRUCT_JOBS.get(parts[2], {"status": "idle"}))
+                if job.get("status") == "running" and job.get("startedAtEpoch"):
+                    now = time.time()
+                    job["elapsedSeconds"] = max(0, int(now - job["startedAtEpoch"]))
+                    step = int(job.get("step") or 0)
+                    total_steps = int(job.get("totalSteps") or 15000)
+                    t_start = job.get("trainStartedAtEpoch")
+                    if t_start and step >= 200 and step < total_steps:
+                        train_elapsed = now - t_start
+                        job["etaSeconds"] = max(5, int((total_steps - step) * (train_elapsed / step)) + 8)
                 self._send_json(job)
                 return
 
@@ -461,8 +534,14 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 return
             RECONSTRUCT_JOBS[scan_id] = {
                 "status": "running",
-                "message": "正在使用 RTX 4070 进行 3DGS 实景重建…",
+                "stage": "preparing",
+                "percent": 2,
+                "step": 0,
+                "totalSteps": 15000,
+                "splats": 0,
+                "message": "正在启动 RTX 4070 3DGS 重建…",
                 "logTail": [],
+                "startedAtEpoch": time.time(),
                 "startedAt": datetime.now(timezone.utc).isoformat(),
             }
 
