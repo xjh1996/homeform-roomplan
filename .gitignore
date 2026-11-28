@@ -5,6 +5,7 @@ xcuserdata/
 DerivedData/
 build/
 scans/
+tools/
 __pycache__/
 *.pyc
 .DS_Store

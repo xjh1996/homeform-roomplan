@@ -25,6 +25,11 @@ struct ProjectsView: View {
                     let url = store.modelURL(filename)
                     return FileManager.default.fileExists(atPath: url.path) ? url : nil
                 }()
+                let framesURL: URL? = {
+                    guard let folder = room.framesFolderName else { return nil }
+                    let url = store.modelURL(folder)
+                    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+                }()
 
                 HStack(spacing: 10) {
                     Button {
@@ -51,7 +56,7 @@ struct ProjectsView: View {
 
                     if usdzURL != nil || jsonURL != nil {
                         Button {
-                            syncRoom(room, usdzURL: usdzURL, jsonURL: jsonURL)
+                            syncRoom(room, usdzURL: usdzURL, jsonURL: jsonURL, framesURL: framesURL)
                         } label: {
                             if syncingRoomID == room.id {
                                 ProgressView().frame(width: 31, height: 31)
@@ -90,7 +95,7 @@ struct ProjectsView: View {
         } message: { Text(syncAlertMessage ?? "") }
     }
 
-    private func syncRoom(_ room: RoomProject, usdzURL: URL?, jsonURL: URL?) {
+    private func syncRoom(_ room: RoomProject, usdzURL: URL?, jsonURL: URL?, framesURL: URL?) {
         syncingRoomID = room.id
         Task {
             do {
@@ -98,7 +103,8 @@ struct ProjectsView: View {
                     serverBaseURL: lanServerURL,
                     room: room,
                     usdzURL: usdzURL,
-                    jsonURL: jsonURL
+                    jsonURL: jsonURL,
+                    framesFolderURL: framesURL
                 )
                 syncAlertMessage = "「\(room.name)」已同步到电脑工作台。"
             } catch {

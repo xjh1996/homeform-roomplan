@@ -1,4 +1,4 @@
-"""Zero-dependency LAN sync server & Web 3D Space Workbench for Homeform."""
+"""Zero-dependency LAN sync server, RTX 4070 3DGS runner & Web 3D Workbench for Homeform."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import threading
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from email.parser import BytesParser
 from email.policy import default as email_default
@@ -22,15 +25,22 @@ from usdz_parser import parse_roomplan_usdz
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SERVER_DIR = Path(__file__).resolve().parent
 SCANS_DIR = ROOT_DIR / "scans"
+BRUSH_EXE = ROOT_DIR / "tools" / "brush" / "brush_app.exe"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+SAFE_IMG_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(jpg|jpeg|png)$", re.IGNORECASE)
+
+JOBS_LOCK = threading.Lock()
+RECONSTRUCT_JOBS: dict[str, dict[str, Any]] = {}
 
 
-def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, tuple[str, bytes]]]:
-    """Parse multipart/form-data without the deprecated cgi module."""
+def _parse_multipart(
+    content_type: str, body: bytes
+) -> tuple[dict[str, str], dict[str, list[tuple[str, bytes]]]]:
+    """Parse multipart/form-data supporting multiple files under the same field name."""
     header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
     msg = BytesParser(policy=email_default).parsebytes(header + body)
     fields: dict[str, str] = {}
-    files: dict[str, tuple[str, bytes]] = {}
+    files: dict[str, list[tuple[str, bytes]]] = {}
     if not msg.is_multipart():
         return fields, files
     for part in msg.iter_parts():
@@ -40,11 +50,18 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], di
         filename = part.get_filename()
         payload = part.get_payload(decode=True) or b""
         if filename is not None:
-            files[name] = (Path(filename).name, payload)
+            files.setdefault(name, []).append((Path(filename).name, payload))
         else:
             charset = part.get_content_charset() or "utf-8"
             fields[name] = payload.decode(charset, errors="replace")
     return fields, files
+
+
+def _find_splat_filename(scan_dir: Path) -> str | None:
+    for candidate in ("splat.ply", "splat.splat"):
+        if (scan_dir / candidate).exists():
+            return candidate
+    return None
 
 
 def _build_scan_summary(scan_dir: Path) -> dict[str, Any] | None:
@@ -59,7 +76,14 @@ def _build_scan_summary(scan_dir: Path) -> dict[str, Any] | None:
     scan_id = scan_dir.name
     usdz_exists = (scan_dir / "model.usdz").exists()
     json_exists = (scan_dir / "room.json").exists()
-    summary = {
+    splat_file = _find_splat_filename(scan_dir)
+    dataset_images_dir = scan_dir / "dataset" / "images"
+    frames_count = meta.get("framesCount", 0)
+    if dataset_images_dir.exists():
+        frames_count = len(list(dataset_images_dir.glob("*")))
+    has_frames = (scan_dir / "dataset" / "transforms.json").exists() and frames_count > 0
+
+    return {
         "id": scan_id,
         "name": meta.get("name") or "未命名空间",
         "homeName": meta.get("homeName") or "我的家",
@@ -69,10 +93,13 @@ def _build_scan_summary(scan_dir: Path) -> dict[str, Any] | None:
         "sections": meta.get("sections", []),
         "hasUsdz": usdz_exists,
         "hasJson": json_exists,
+        "hasFrames": has_frames,
+        "framesCount": frames_count,
+        "hasSplat": splat_file is not None,
         "usdzUrl": f"/scans/{scan_id}/model.usdz" if usdz_exists else None,
         "jsonUrl": f"/scans/{scan_id}/room.json" if json_exists else None,
+        "splatUrl": f"/scans/{scan_id}/{splat_file}" if splat_file else None,
     }
-    return summary
 
 
 def list_scans() -> list[dict[str, Any]]:
@@ -94,6 +121,7 @@ def save_scan(
     area_sqm: float | None,
     usdz_bytes: bytes | None,
     room_json_bytes: bytes | None,
+    splat_file: tuple[str, bytes] | None = None,
 ) -> dict[str, Any]:
     SCANS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -103,6 +131,11 @@ def save_scan(
 
     if usdz_bytes:
         (scan_dir / "model.usdz").write_bytes(usdz_bytes)
+
+    if splat_file and splat_file[1]:
+        ext = Path(splat_file[0]).suffix.lower()
+        target_name = "splat.splat" if ext == ".splat" else "splat.ply"
+        (scan_dir / target_name).write_bytes(splat_file[1])
 
     parsed_room: dict[str, Any] | None = None
     if room_json_bytes:
@@ -140,13 +173,83 @@ def save_scan(
         "areaSquareMeters": final_area,
         "counts": counts,
         "sections": sections,
+        "framesCount": 0,
     }
     (scan_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return _build_scan_summary(scan_dir) or meta
 
 
+def _run_brush_job(scan_id: str, total_steps: int) -> None:
+    scan_dir = SCANS_DIR / scan_id
+    dataset_dir = scan_dir / "dataset"
+    out_ply = scan_dir / "splat.ply"
+    temp_ply = scan_dir / "splat_new.ply"
+    if temp_ply.exists():
+        temp_ply.unlink()
+
+    cmd = [
+        str(BRUSH_EXE),
+        str(dataset_dir),
+        "--total-steps",
+        str(total_steps),
+        "--max-splats",
+        "800000",
+        "--export-every",
+        str(total_steps),
+        "--export-path",
+        str(scan_dir),
+        "--export-name",
+        "splat_new.ply",
+    ]
+    tail: deque[str] = deque(maxlen=25)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(scan_dir),
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            clean = line.strip()
+            if clean:
+                tail.append(clean)
+                with JOBS_LOCK:
+                    if scan_id in RECONSTRUCT_JOBS:
+                        RECONSTRUCT_JOBS[scan_id]["logTail"] = list(tail)
+        code = proc.wait()
+        if code == 0 and temp_ply.exists():
+            shutil.move(str(temp_ply), str(out_ply))
+            with JOBS_LOCK:
+                RECONSTRUCT_JOBS[scan_id] = {
+                    "status": "done",
+                    "message": f"RTX 4070 实景彩模重建完成（{total_steps} 步）",
+                    "logTail": list(tail),
+                    "finishedAt": datetime.now(timezone.utc).isoformat(),
+                }
+        else:
+            with JOBS_LOCK:
+                RECONSTRUCT_JOBS[scan_id] = {
+                    "status": "error",
+                    "message": f"Brush 重建失败（退出码 {code}）",
+                    "logTail": list(tail),
+                    "finishedAt": datetime.now(timezone.utc).isoformat(),
+                }
+    except Exception as exc:
+        with JOBS_LOCK:
+            RECONSTRUCT_JOBS[scan_id] = {
+                "status": "error",
+                "message": f"启动 Brush 异常：{exc}",
+                "logTail": list(tail),
+                "finishedAt": datetime.now(timezone.utc).isoformat(),
+            }
+
+
 class HomeformHandler(BaseHTTPRequestHandler):
-    server_version = "HomeformWorkbench/1.0"
+    server_version = "HomeformWorkbench/2.0"
 
     def end_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -184,12 +287,26 @@ class HomeformHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self._send_json({"ok": True, "scansCount": len(list_scans())})
+            self._send_json(
+                {
+                    "ok": True,
+                    "scansCount": len(list_scans()),
+                    "brushAvailable": BRUSH_EXE.exists(),
+                }
+            )
             return
 
         if path == "/api/scans":
             self._send_json({"scans": list_scans()})
             return
+
+        if path.startswith("/api/scans/") and path.endswith("/reconstruct-status"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 4 and SAFE_ID_RE.match(parts[2]):
+                with JOBS_LOCK:
+                    job = RECONSTRUCT_JOBS.get(parts[2], {"status": "idle"})
+                self._send_json(job)
+                return
 
         if path.startswith("/scans/"):
             parts = path.strip("/").split("/")
@@ -197,7 +314,8 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Invalid scan path"}, HTTPStatus.BAD_REQUEST)
                 return
             _, scan_id, filename = parts
-            if not SAFE_ID_RE.match(scan_id) or filename not in ("model.usdz", "room.json", "meta.json"):
+            allowed_files = ("model.usdz", "room.json", "meta.json", "splat.ply", "splat.splat")
+            if not SAFE_ID_RE.match(scan_id) or filename not in allowed_files:
                 self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                 return
             target = SCANS_DIR / scan_id / filename
@@ -206,8 +324,10 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 return
             if filename.endswith(".usdz"):
                 ctype = "model/vnd.usdz+zip"
-            else:
+            elif filename.endswith(".json"):
                 ctype = "application/json; charset=utf-8"
+            else:
+                ctype = "application/octet-stream"
             self._send_bytes(target.read_bytes(), ctype)
             return
 
@@ -215,23 +335,40 @@ class HomeformHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = unquote(self.path.split("?", 1)[0])
-        if path != "/api/upload":
-            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+        if path == "/api/upload":
+            self._handle_upload()
             return
 
+        parts = path.strip("/").split("/")
+        if len(parts) == 4 and parts[0] == "api" and parts[1] == "scans" and SAFE_ID_RE.match(parts[2]):
+            scan_id = parts[2]
+            if parts[3] == "frames":
+                self._handle_frames_upload(scan_id)
+                return
+            if parts[3] == "reconstruct":
+                self._handle_reconstruct(scan_id)
+                return
+
+        self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+    def _handle_upload(self) -> None:
         content_length = int(self.headers.get("Content-Length", "0"))
-        if content_length <= 0 or content_length > 300 * 1024 * 1024:
+        if content_length <= 0 or content_length > 400 * 1024 * 1024:
             self._send_json({"error": "Invalid Content-Length"}, HTTPStatus.BAD_REQUEST)
             return
 
         body = self.rfile.read(content_length)
-        content_type = self.headers.get("Content-Type", "")
-        fields, files = _parse_multipart(content_type, body)
+        fields, files = _parse_multipart(self.headers.get("Content-Type", ""), body)
 
-        usdz_bytes = files["usdz"][1] if "usdz" in files and files["usdz"][1] else None
-        json_bytes = files["roomJson"][1] if "roomJson" in files and files["roomJson"][1] else None
-        if not usdz_bytes and not json_bytes:
-            self._send_json({"error": "Missing usdz or roomJson file"}, HTTPStatus.BAD_REQUEST)
+        usdz_list = files.get("usdz", [])
+        json_list = files.get("roomJson", [])
+        splat_list = files.get("splat", [])
+        usdz_bytes = usdz_list[0][1] if usdz_list and usdz_list[0][1] else None
+        json_bytes = json_list[0][1] if json_list and json_list[0][1] else None
+        splat_file = splat_list[0] if splat_list and splat_list[0][1] else None
+
+        if not usdz_bytes and not json_bytes and not splat_file:
+            self._send_json({"error": "Missing usdz, roomJson, or splat file"}, HTTPStatus.BAD_REQUEST)
             return
 
         area_val: float | None = None
@@ -247,8 +384,76 @@ class HomeformHandler(BaseHTTPRequestHandler):
             area_sqm=area_val,
             usdz_bytes=usdz_bytes,
             room_json_bytes=json_bytes,
+            splat_file=splat_file,
         )
         self._send_json({"ok": True, "id": scan["id"], "scan": scan}, HTTPStatus.CREATED)
+
+    def _handle_frames_upload(self, scan_id: str) -> None:
+        scan_dir = SCANS_DIR / scan_id
+        if not scan_dir.exists():
+            self._send_json({"error": "Scan not found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        content_length = int(self.headers.get("Content-Length", "0"))
+        if content_length <= 0 or content_length > 400 * 1024 * 1024:
+            self._send_json({"error": "Invalid Content-Length"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        body = self.rfile.read(content_length)
+        _, files = _parse_multipart(self.headers.get("Content-Type", ""), body)
+
+        transforms_list = files.get("transformsJson", [])
+        frame_list = files.get("frame", [])
+        if not transforms_list or not frame_list:
+            self._send_json({"error": "Missing transformsJson or frame files"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        dataset_dir = scan_dir / "dataset"
+        images_dir = dataset_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+
+        (dataset_dir / "transforms.json").write_bytes(transforms_list[0][1])
+        saved_count = 0
+        for fname, payload in frame_list:
+            clean_name = Path(fname).name
+            if not SAFE_IMG_RE.match(clean_name) or not payload:
+                continue
+            (images_dir / clean_name).write_bytes(payload)
+            saved_count += 1
+
+        meta_path = scan_dir / "meta.json"
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["framesCount"] = len(list(images_dir.glob("*")))
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        self._send_json({"ok": True, "savedFrames": saved_count, "scan": _build_scan_summary(scan_dir)})
+
+    def _handle_reconstruct(self, scan_id: str) -> None:
+        scan_dir = SCANS_DIR / scan_id
+        transforms_path = scan_dir / "dataset" / "transforms.json"
+        if not transforms_path.exists():
+            self._send_json({"error": "该扫描缺少实景关键帧数据"}, HTTPStatus.BAD_REQUEST)
+            return
+        if not BRUSH_EXE.exists():
+            self._send_json({"error": "未找到 Brush 重建引擎 (tools/brush/brush_app.exe)"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+
+        with JOBS_LOCK:
+            cur = RECONSTRUCT_JOBS.get(scan_id)
+            if cur and cur.get("status") == "running":
+                self._send_json({"ok": True, "alreadyRunning": True, **cur})
+                return
+            RECONSTRUCT_JOBS[scan_id] = {
+                "status": "running",
+                "message": "正在使用 RTX 4070 进行 3DGS 实景重建…",
+                "logTail": [],
+                "startedAt": datetime.now(timezone.utc).isoformat(),
+            }
+
+        t = threading.Thread(target=_run_brush_job, args=(scan_id, 7000), daemon=True)
+        t.start()
+        self._send_json({"ok": True, "status": "running", "message": "已启动 RTX 4070 3DGS 重建"})
 
     def do_DELETE(self) -> None:
         path = unquote(self.path.split("?", 1)[0])

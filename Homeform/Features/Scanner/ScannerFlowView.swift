@@ -14,6 +14,7 @@ struct ScannerFlowView: View {
     @State private var savedProject: RoomProject?
     @State private var savedModelURL: URL?
     @State private var savedJsonURL: URL?
+    @State private var savedFramesURL: URL?
     @State private var previewURL: URL?
     @State private var isSyncing = false
     @State private var syncStatusMessage: String?
@@ -95,7 +96,7 @@ struct ScannerFlowView: View {
                 .overlay(alignment: .bottom) {
                     HStack(spacing: 7) {
                         Circle().fill(HomeStyle.green).frame(width: 7, height: 7)
-                        Text(viewModel.isProcessing ? "正在生成模型…" : "\(roomName) · 正在扫描")
+                        Text(viewModel.isProcessing ? "正在生成模型…" : "\(roomName) · 正在扫描 · 已采 \(viewModel.capturedKeyframeCount) 帧")
                     }
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 9)
@@ -141,7 +142,7 @@ struct ScannerFlowView: View {
                     Text("保存到空间库").font(.system(size: 14, weight: .bold, design: .rounded))
                     TextField("房间名称", text: $roomName).textFieldStyle(.roundedBorder)
                         .disabled(savedModelURL != nil)
-                    Text("已识别 \(room.walls.count) 面墙、\(room.doors.count) 扇门、\(room.windows.count) 扇窗和 \(room.objects.count) 件物体")
+                    Text("已识别 \(room.walls.count) 面墙、\(room.doors.count) 扇门、\(room.windows.count) 扇窗和 \(room.objects.count) 件物体（实景帧 \(viewModel.capturedKeyframeCount) 张）")
                         .font(.system(size: 11)).foregroundStyle(HomeStyle.muted)
                     Button(action: saveRoom) {
                         Label(savedModelURL == nil ? "保存房间并生成 USDZ" : "已保存到空间库",
@@ -196,25 +197,30 @@ struct ScannerFlowView: View {
         let baseID = UUID().uuidString
         let usdzFilename = "room_\(baseID).usdz"
         let jsonFilename = "room_\(baseID).json"
+        let framesFolder = "frames_\(baseID)"
         let usdzURL = store.modelURL(usdzFilename)
         let jsonURL = store.modelURL(jsonFilename)
+        let framesURL = store.modelURL(framesFolder)
         do {
             try capturedRoom.export(to: usdzURL, exportOptions: .parametric)
             let area = estimateArea(capturedRoom)
             let jsonData = try RoomExportEncoder.encode(capturedRoom, areaSquareMeters: area)
             try jsonData.write(to: jsonURL, options: .atomic)
+            let savedCount = (try? viewModel.keyframeCollector.saveDataset(to: framesURL)) ?? 0
             let trimmedName = roomName.trimmingCharacters(in: .whitespacesAndNewlines)
             let project = RoomProject(
                 name: trimmedName.isEmpty ? "未命名房间" : trimmedName,
                 homeName: homeName,
                 areaSquareMeters: area,
                 modelFileName: usdzFilename,
-                jsonFileName: jsonFilename
+                jsonFileName: jsonFilename,
+                framesFolderName: savedCount > 0 ? framesFolder : nil
             )
             store.add(project)
             savedProject = project
             savedModelURL = usdzURL
             savedJsonURL = jsonURL
+            savedFramesURL = savedCount > 0 ? framesURL : nil
         } catch {
             alertMessage = "保存失败：\(error.localizedDescription)"
         }
@@ -230,7 +236,8 @@ struct ScannerFlowView: View {
                     serverBaseURL: lanServerURL,
                     room: savedProject,
                     usdzURL: savedModelURL,
-                    jsonURL: savedJsonURL
+                    jsonURL: savedJsonURL,
+                    framesFolderURL: savedFramesURL
                 )
                 syncStatusMessage = "已同步到电脑工作台：\(lanServerURL)"
             } catch {

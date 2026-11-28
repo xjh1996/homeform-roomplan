@@ -8,6 +8,7 @@ struct RoomProject: Identifiable, Codable, Equatable {
     var areaSquareMeters: Double?
     var modelFileName: String?
     var jsonFileName: String? = nil
+    var framesFolderName: String? = nil
     var status: Status = .complete
 
     enum Status: String, Codable { case complete, needsReview }

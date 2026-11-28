@@ -9,8 +9,10 @@ final class ScannerViewModel: NSObject, ObservableObject, RoomCaptureSessionDele
     @Published var isProcessing = false
     @Published var trackingMessage = "将 iPhone 对准房间并缓慢移动"
     @Published var errorMessage: String?
+    @Published var capturedKeyframeCount = 0
 
     let captureView = RoomCaptureView(frame: .zero)
+    let keyframeCollector = KeyframeCollector()
     private let builder = RoomBuilder(options: [.beautifyObjects])
     private var isCancelled = false
 
@@ -27,16 +29,21 @@ final class ScannerViewModel: NSObject, ObservableObject, RoomCaptureSessionDele
         isCancelled = false
         errorMessage = nil
         capturedRoom = nil
+        capturedKeyframeCount = 0
         var configuration = RoomCaptureSession.Configuration()
         configuration.isCoachingEnabled = true
         captureView.captureSession.run(configuration: configuration)
         isScanning = true
+        keyframeCollector.start(session: captureView.captureSession.arSession) { [weak self] count in
+            self?.capturedKeyframeCount = count
+        }
     }
 
     func stop() {
         guard isScanning else { return }
         isScanning = false
         isProcessing = true
+        keyframeCollector.stop()
         captureView.captureSession.stop(pauseARSession: true)
     }
 
@@ -44,6 +51,7 @@ final class ScannerViewModel: NSObject, ObservableObject, RoomCaptureSessionDele
         isCancelled = true
         isScanning = false
         isProcessing = false
+        keyframeCollector.stop()
         captureView.captureSession.stop(pauseARSession: true)
     }
 
@@ -65,6 +73,7 @@ final class ScannerViewModel: NSObject, ObservableObject, RoomCaptureSessionDele
     nonisolated func captureSession(_ session: RoomCaptureSession, didEndWith data: CapturedRoomData, error: Error?) {
         Task { @MainActor in
             guard !self.isCancelled else { return }
+            self.keyframeCollector.stop()
             self.isScanning = false
             if let error {
                 self.isProcessing = false

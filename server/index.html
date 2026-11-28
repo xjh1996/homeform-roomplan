@@ -27,7 +27,7 @@
     }
     .app {
       display: grid;
-      grid-template-columns: 340px 1fr;
+      grid-template-columns: 350px 1fr;
       height: 100vh;
     }
     .sidebar {
@@ -89,7 +89,7 @@
       background: var(--panel-2);
       color: var(--ink);
       border-radius: 10px;
-      padding: 9px 12px;
+      padding: 8px 11px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
@@ -100,13 +100,14 @@
       text-decoration: none;
       transition: 0.15s ease;
     }
-    .btn:hover { border-color: #465a50; background: #24302b; }
+    .btn:hover:not(:disabled) { border-color: #465a50; background: #24302b; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-primary {
       background: var(--accent);
       color: var(--accent-ink);
       border-color: var(--accent);
     }
-    .btn-primary:hover { background: #c5f784; border-color: #c5f784; }
+    .btn-primary:hover:not(:disabled) { background: #c5f784; border-color: #c5f784; }
     .btn.active {
       background: var(--accent);
       color: var(--accent-ink);
@@ -148,6 +149,24 @@
       margin-top: 5px;
       display: flex;
       justify-content: space-between;
+      gap: 6px;
+    }
+    .badge-row {
+      display: flex;
+      gap: 5px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
+    .mini-badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.06);
+      color: var(--muted);
+    }
+    .mini-badge.ok {
+      background: rgba(183, 243, 107, 0.16);
+      color: var(--accent);
     }
     .detail-panel {
       border-top: 1px solid var(--line);
@@ -187,6 +206,15 @@
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
+    }
+    .recon-status {
+      font-size: 11px;
+      color: var(--accent);
+      background: rgba(183, 243, 107, 0.08);
+      border: 1px solid rgba(183, 243, 107, 0.22);
+      border-radius: 8px;
+      padding: 7px 9px;
+      line-height: 1.4;
     }
     .viewport {
       position: relative;
@@ -263,12 +291,19 @@
       pointer-events: none;
     }
     .label-section {
-      background: rgba(183, 243, 107, 0.9);
+      background: rgba(183, 243, 107, 0.92);
       color: #101914;
       border-color: transparent;
       font-weight: 800;
       font-size: 11px;
       padding: 3px 8px;
+    }
+    .label-wall-dim {
+      background: rgba(22, 29, 26, 0.85);
+      color: #c8d6cd;
+      border: 1px solid rgba(183, 243, 107, 0.35);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 10px;
     }
     .label-measure {
       background: #101914;
@@ -291,7 +326,7 @@
     @media (max-width: 860px) {
       .app {
         grid-template-columns: 1fr;
-        grid-template-rows: 42vh 58vh;
+        grid-template-rows: 45vh 55vh;
       }
       .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
     }
@@ -300,7 +335,8 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@mkkellogg/gaussian-splats-3d": "https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js"
       }
     }
   </script>
@@ -320,9 +356,9 @@
       </div>
 
       <div class="upload-box">
-        <input type="file" id="file-input" accept=".usdz,.json" multiple hidden />
-        <button class="btn btn-primary" id="upload-btn">上传 .usdz / room.json 到电脑</button>
-        <div style="font-size:11px;color:var(--muted)" id="upload-status">支持 iPhone 手机直传或本地文件导入</div>
+        <input type="file" id="file-input" accept=".usdz,.json,.ply,.splat" multiple hidden />
+        <button class="btn btn-primary" id="upload-btn">上传 .usdz / .json / .ply/.splat</button>
+        <div style="font-size:11px;color:var(--muted)" id="upload-status">支持 iPhone App 同步、或直接上传彩色点云/3DGS</div>
       </div>
 
       <div class="scan-list" id="scan-list"></div>
@@ -330,6 +366,7 @@
       <div class="detail-panel" id="detail-panel" style="display:none">
         <div class="stats-grid" id="stats-grid"></div>
         <div class="sections-row" id="sections-row"></div>
+        <div id="recon-area"></div>
         <div class="actions-row" id="actions-row"></div>
       </div>
     </aside>
@@ -341,9 +378,12 @@
         <button class="btn" id="top-view-btn">2D 俯视</button>
         <button class="btn" id="measure-btn">两点测距</button>
         <button class="btn" id="clear-measure-btn" style="display:none">清除测距</button>
-        <button class="btn" id="wireframe-btn">线框模式</button>
+        <button class="btn active" id="splat-btn" style="display:none">实景彩模</button>
+        <button class="btn active" id="struct-btn">结构白模</button>
         <button class="btn active" id="furniture-btn">显示家具</button>
+        <button class="btn" id="wall-dim-btn">墙体尺寸</button>
         <button class="btn active" id="labels-btn">显示标签</button>
+        <button class="btn" id="wireframe-btn">线框</button>
       </div>
 
       <div class="empty-state" id="empty-state">
@@ -373,9 +413,9 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
     import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+    import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
 
-    const lanUrlEl = document.getElementById('lan-url');
-    lanUrlEl.textContent = location.origin;
+    document.getElementById('lan-url').textContent = location.origin;
 
     const host = document.getElementById('canvas-host');
     const scene = new THREE.Scene();
@@ -413,49 +453,56 @@
     const modelGroup = new THREE.Group();
     const furnitureGroup = new THREE.Group();
     const labelGroup = new THREE.Group();
+    const wallDimGroup = new THREE.Group();
     const measureGroup = new THREE.Group();
-    scene.add(modelGroup, furnitureGroup, labelGroup, measureGroup);
+    scene.add(modelGroup, furnitureGroup, labelGroup, wallDimGroup, measureGroup);
 
+    let splatViewer = null;
     let scans = [];
     let activeScanId = null;
+    let pollTimer = null;
     let modelCenter = new THREE.Vector3();
     let modelRadius = 6;
     let wireframeMode = false;
+    let showSplat = true;
+    let showStructure = true;
     let showFurniture = true;
+    let showWallDims = false;
     let showLabels = true;
     let measureMode = false;
     let measurePoints = [];
     const pickables = [];
 
     const CATEGORY_COLORS = {
-      Bed: 0x7c8cf8,
-      Sofa: 0x56c271,
-      Chair: 0x62d2a2,
-      Table: 0xe6b85c,
-      Storage: 0x86a89a,
-      Television: 0x5a6875,
-      Refrigerator: 0x8ecae6,
-      Toilet: 0x9bf6ff,
-      Sink: 0x72efdd,
-      Washerdryer: 0xbdb2ff,
+      bed: 0x7c8cf8,
+      sofa: 0x56c271,
+      chair: 0x62d2a2,
+      table: 0xe6b85c,
+      storage: 0x86a89a,
+      television: 0x5a6875,
+      refrigerator: 0x8ecae6,
+      toilet: 0x9bf6ff,
+      sink: 0x72efdd,
+      washerdryer: 0xbdb2ff,
+      washerDryer: 0xbdb2ff,
     };
 
     const CATEGORY_ZH = {
-      Bed: '床',
-      Sofa: '沙发',
-      Chair: '椅子',
-      Table: '桌子',
-      Storage: '柜子/收纳',
-      Television: '电视',
-      Refrigerator: '冰箱',
-      Toilet: '马桶',
-      Sink: '洗手台',
-      Washerdryer: '洗烘机',
-      Bathtub: '浴缸',
-      Stove: '灶台',
-      Oven: '烤箱',
-      Dishwasher: '洗碗机',
-      Fireplace: '壁炉',
+      bed: '床',
+      sofa: '沙发',
+      chair: '椅子',
+      table: '桌子',
+      storage: '柜子/收纳',
+      television: '电视',
+      refrigerator: '冰箱',
+      toilet: '马桶',
+      sink: '洗手台',
+      washerdryer: '洗烘机',
+      bathtub: '浴缸',
+      stove: '灶台',
+      oven: '烤箱',
+      dishwasher: '洗碗机',
+      fireplace: '壁炉',
     };
 
     function clearGroup(group) {
@@ -471,6 +518,15 @@
           }
         });
       }
+    }
+
+    function disposeSplat() {
+      if (splatViewer) {
+        scene.remove(splatViewer);
+        try { splatViewer.dispose?.(); } catch {}
+        splatViewer = null;
+      }
+      document.getElementById('splat-btn').style.display = 'none';
     }
 
     function clearMeasurements() {
@@ -531,11 +587,15 @@
     }
 
     function fitCamera() {
-      const box = new THREE.Box3().setFromObject(modelGroup);
-      if (furnitureGroup.visible && furnitureGroup.children.length > 0) {
-        box.expandByObject(furnitureGroup);
+      const box = new THREE.Box3();
+      if (modelGroup.children.length > 0) box.expandByObject(modelGroup);
+      if (furnitureGroup.children.length > 0) box.expandByObject(furnitureGroup);
+      if (box.isEmpty()) {
+        modelCenter.set(0, 0, 0);
+        modelRadius = 5;
+        resetCamera();
+        return;
       }
-      if (box.isEmpty()) return;
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
       modelCenter.copy(center);
@@ -560,12 +620,15 @@
       controls.update();
     }
 
-    function renderRoomJson(data) {
+    function renderRoomJson(data, hasSplat = false) {
       clearGroup(modelGroup);
       clearGroup(furnitureGroup);
       clearGroup(labelGroup);
+      clearGroup(wallDimGroup);
       clearMeasurements();
       pickables.length = 0;
+
+      const wallOpacity = hasSplat ? 0.22 : 0.38;
 
       for (const floor of data.floors || []) {
         if (floor.meshPoints && floor.meshIndices && floor.meshPoints.length > 0) {
@@ -576,6 +639,8 @@
           geom.computeVertexNormals();
           const mat = new THREE.MeshStandardMaterial({
             color: 0x26322b,
+            transparent: hasSplat,
+            opacity: hasSplat ? 0.35 : 1.0,
             side: THREE.DoubleSide,
             roughness: 0.9,
             wireframe: wireframeMode,
@@ -584,20 +649,26 @@
           modelGroup.add(mesh);
           pickables.push(mesh);
         } else {
-          const mesh = makeBoxMesh(floor, 0x26322b, 0.95, 0.02);
+          const mesh = makeBoxMesh(floor, 0x26322b, hasSplat ? 0.35 : 0.95, 0.02);
           modelGroup.add(mesh);
           pickables.push(mesh);
         }
       }
 
       for (const wall of data.walls || []) {
-        const mesh = makeBoxMesh(wall, 0xdce6de, 0.38, 0.05);
+        const mesh = makeBoxMesh(wall, 0xdce6de, wallOpacity, 0.05);
         modelGroup.add(mesh);
         pickables.push(mesh);
+
+        const [w = 0, h = 0] = wall.dimensions || [];
+        if (w > 0.25 && wall.position) {
+          const pos = new THREE.Vector3(wall.position[0], wall.position[1] + h * 0.5 + 0.08, wall.position[2]);
+          addLabel(`${w.toFixed(2)}m`, pos, 'label-wall-dim', wallDimGroup);
+        }
       }
 
       for (const door of data.doors || []) {
-        const mesh = makeBoxMesh(door, 0xd98254, 0.88, 0.08);
+        const mesh = makeBoxMesh(door, 0xd98254, 0.85, 0.08);
         modelGroup.add(mesh);
         pickables.push(mesh);
       }
@@ -615,12 +686,13 @@
       }
 
       for (const obj of data.objects || []) {
-        const color = CATEGORY_COLORS[obj.category] || 0x56c271;
-        const mesh = makeBoxMesh(obj, color, 0.78, 0.05);
+        const key = (obj.category || '').toLowerCase();
+        const color = CATEGORY_COLORS[key] || 0x56c271;
+        const mesh = makeBoxMesh(obj, color, hasSplat ? 0.35 : 0.78, 0.05);
         furnitureGroup.add(mesh);
         pickables.push(mesh);
 
-        const labelText = CATEGORY_ZH[obj.category] || obj.category;
+        const labelText = CATEGORY_ZH[key] || obj.category;
         const pos = new THREE.Vector3(...obj.position);
         pos.y += (obj.dimensions?.[1] || 0.6) * 0.5 + 0.14;
         addLabel(labelText, pos);
@@ -632,16 +704,37 @@
         addLabel(name, pos, 'label-section');
       }
 
+      modelGroup.visible = showStructure;
       furnitureGroup.visible = showFurniture;
       labelGroup.visible = showLabels;
+      wallDimGroup.visible = showWallDims;
       document.getElementById('empty-state').style.display = 'none';
       fitCamera();
+    }
+
+    async function loadSplat(url) {
+      disposeSplat();
+      const splatBtn = document.getElementById('splat-btn');
+      splatBtn.style.display = 'inline-flex';
+      splatViewer = new GaussianSplats3D.DropInViewer({
+        sharedMemoryForWorkers: false,
+        gpuAcceleratedSort: false,
+        integerBasedSort: false,
+      });
+      splatViewer.visible = showSplat;
+      scene.add(splatViewer);
+      await splatViewer.addSplatScene(url, { showLoadingUI: false, progressiveLoad: true });
+      if (modelGroup.children.length === 0) {
+        document.getElementById('empty-state').style.display = 'none';
+        fitCamera();
+      }
     }
 
     async function renderUsdzFallback(url) {
       clearGroup(modelGroup);
       clearGroup(furnitureGroup);
       clearGroup(labelGroup);
+      clearGroup(wallDimGroup);
       clearMeasurements();
       pickables.length = 0;
 
@@ -657,18 +750,74 @@
 
     async function selectScan(scanId) {
       activeScanId = scanId;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       renderScanList();
       const scan = scans.find(s => s.id === scanId);
       if (!scan) return;
 
       renderDetails(scan);
+      disposeSplat();
+
       if (scan.jsonUrl) {
         const res = await fetch(scan.jsonUrl);
         const data = await res.json();
-        renderRoomJson(data);
+        renderRoomJson(data, scan.hasSplat);
       } else if (scan.usdzUrl) {
         await renderUsdzFallback(scan.usdzUrl);
+      } else {
+        clearGroup(modelGroup);
+        clearGroup(furnitureGroup);
+        clearGroup(labelGroup);
+        clearGroup(wallDimGroup);
       }
+
+      if (scan.splatUrl) {
+        loadSplat(scan.splatUrl).catch(err => console.error('Splat load error:', err));
+      }
+      if (scan.hasFrames) {
+        checkReconstructStatus(scan.id);
+      }
+    }
+
+    async function checkReconstructStatus(scanId) {
+      try {
+        const res = await fetch(`/api/scans/${scanId}/reconstruct-status`);
+        const job = await res.json();
+        updateReconstructUI(scanId, job);
+        if (job.status === 'running' && !pollTimer) {
+          pollTimer = setInterval(() => checkReconstructStatus(scanId), 2000);
+        } else if (job.status !== 'running' && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          if (job.status === 'done') {
+            await loadScans(true);
+          }
+        }
+      } catch {}
+    }
+
+    function updateReconstructUI(scanId, job) {
+      if (scanId !== activeScanId) return;
+      const area = document.getElementById('recon-area');
+      const scan = scans.find(s => s.id === scanId);
+      if (!scan || !scan.hasFrames) {
+        area.innerHTML = '';
+        return;
+      }
+      const isRunning = job && job.status === 'running';
+      const tail = (job?.logTail || []).slice(-2).join(' | ');
+      area.innerHTML = `
+        <button class="btn btn-primary" id="recon-btn" style="width:100%" ${isRunning ? 'disabled' : ''}>
+          ${isRunning ? 'RTX 4070 正在重建实景彩模…' : (scan.hasSplat ? '重新用 RTX 4070 生成实景彩模' : 'RTX 4070 生成实景彩模 (' + scan.framesCount + ' 帧)')}
+        </button>
+        ${job && job.status !== 'idle' ? `<div class="recon-status" style="margin-top:6px">${job.message || ''}${tail ? '<br><span style="opacity:0.75">' + tail + '</span>' : ''}</div>` : ''}
+      `;
+      document.getElementById('recon-btn')?.addEventListener('click', async () => {
+        const r = await fetch(`/api/scans/${scanId}/reconstruct`, { method: 'POST' });
+        const out = await r.json();
+        updateReconstructUI(scanId, out);
+        if (!pollTimer) pollTimer = setInterval(() => checkReconstructStatus(scanId), 2000);
+      });
     }
 
     function renderDetails(scan) {
@@ -677,15 +826,16 @@
       const c = scan.counts || {};
       const area = scan.areaSquareMeters != null ? `${scan.areaSquareMeters.toFixed(1)} m²` : '--';
       document.getElementById('stats-grid').innerHTML = `
-        <div class="stat"><div class="stat-k">面积</div><div class="stat-v">${area}</div></div>
+        <div class="stat"><div class="stat-k">套内实测面积</div><div class="stat-v">${area}</div></div>
         <div class="stat"><div class="stat-k">墙 / 门 / 窗</div><div class="stat-v">${c.walls ?? '-'} / ${c.doors ?? '-'} / ${c.windows ?? '-'}</div></div>
         <div class="stat"><div class="stat-k">家具物体</div><div class="stat-v">${c.objects ?? '-'}</div></div>
       `;
 
-      const secRow = document.getElementById('sections-row');
-      secRow.innerHTML = (scan.sections || [])
+      document.getElementById('sections-row').innerHTML = (scan.sections || [])
         .map(s => `<span class="tag">${s.name}</span>`)
         .join('');
+
+      updateReconstructUI(scan.id, { status: 'idle' });
 
       const actions = [];
       if (scan.usdzUrl) {
@@ -693,7 +843,10 @@
         actions.push(`<a class="btn" rel="ar" href="${scan.usdzUrl}">AR 预览</a>`);
       }
       if (scan.jsonUrl) {
-        actions.push(`<a class="btn" href="${scan.jsonUrl}" download="${scan.id}.json">下载 JSON</a>`);
+        actions.push(`<a class="btn" href="${scan.jsonUrl}" download="${scan.id}.json">JSON</a>`);
+      }
+      if (scan.splatUrl) {
+        actions.push(`<a class="btn" href="${scan.splatUrl}" download="${scan.id}.ply">彩模 PLY</a>`);
       }
       actions.push(`<button class="btn btn-danger" id="delete-scan-btn">删除</button>`);
       document.getElementById('actions-row').innerHTML = actions.join('');
@@ -701,6 +854,7 @@
       document.getElementById('delete-scan-btn')?.addEventListener('click', async () => {
         await fetch(`/api/scans/${scan.id}`, { method: 'DELETE' });
         if (activeScanId === scan.id) activeScanId = null;
+        disposeSplat();
         await loadScans();
       });
     }
@@ -714,6 +868,8 @@
         clearGroup(modelGroup);
         clearGroup(furnitureGroup);
         clearGroup(labelGroup);
+        clearGroup(wallDimGroup);
+        disposeSplat();
         return;
       }
       list.innerHTML = scans.map(s => {
@@ -730,6 +886,11 @@
               <span>${s.homeName} · ${date}</span>
               <span>${c}</span>
             </div>
+            <div class="badge-row">
+              ${s.hasJson ? '<span class="mini-badge">结构尺寸</span>' : ''}
+              ${s.hasFrames ? `<span class="mini-badge">${s.framesCount} 实景帧</span>` : ''}
+              ${s.hasSplat ? '<span class="mini-badge ok">3DGS 实景彩模</span>' : ''}
+            </div>
           </div>
         `;
       }).join('');
@@ -739,12 +900,14 @@
       });
     }
 
-    async function loadScans() {
+    async function loadScans(reloadActive = false) {
       const res = await fetch('/api/scans');
       const data = await res.json();
       scans = data.scans || [];
       if (!activeScanId && scans.length > 0) {
         await selectScan(scans[0].id);
+      } else if (reloadActive && activeScanId) {
+        await selectScan(activeScanId);
       } else {
         renderScanList();
         const cur = scans.find(s => s.id === activeScanId);
@@ -752,7 +915,6 @@
       }
     }
 
-    // Upload handler
     const fileInput = document.getElementById('file-input');
     document.getElementById('upload-btn').addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', async () => {
@@ -762,12 +924,14 @@
       statusEl.textContent = '正在上传并解析...';
 
       const form = new FormData();
-      let baseName = files[0].name.replace(/\.(usdz|json)$/i, '');
+      let baseName = files[0].name.replace(/\.(usdz|json|ply|splat)$/i, '');
       form.append('name', baseName);
       form.append('homeName', '我的家');
       for (const f of files) {
-        if (f.name.toLowerCase().endsWith('.usdz')) form.append('usdz', f);
-        else if (f.name.toLowerCase().endsWith('.json')) form.append('roomJson', f);
+        const lower = f.name.toLowerCase();
+        if (lower.endsWith('.usdz')) form.append('usdz', f);
+        else if (lower.endsWith('.json')) form.append('roomJson', f);
+        else if (lower.endsWith('.ply') || lower.endsWith('.splat')) form.append('splat', f);
       }
       const res = await fetch('/api/upload', { method: 'POST', body: form });
       const out = await res.json();
@@ -775,15 +939,13 @@
       if (out.ok) {
         statusEl.textContent = `已导入：${out.scan.name}`;
         activeScanId = out.id;
-        await loadScans();
-        await selectScan(out.id);
+        await loadScans(true);
       } else {
         statusEl.textContent = `上传失败：${out.error || '未知错误'}`;
       }
     });
 
-    // Toolbar actions
-    document.getElementById('refresh-btn').addEventListener('click', loadScans);
+    document.getElementById('refresh-btn').addEventListener('click', () => loadScans(false));
     document.getElementById('reset-cam-btn').addEventListener('click', resetCamera);
     document.getElementById('top-view-btn').addEventListener('click', setTopView);
     document.getElementById('clear-measure-btn').addEventListener('click', clearMeasurements);
@@ -795,14 +957,16 @@
       updateMeasureHud();
     });
 
-    document.getElementById('wireframe-btn').addEventListener('click', e => {
-      wireframeMode = !wireframeMode;
-      e.currentTarget.classList.toggle('active', wireframeMode);
-      [modelGroup, furnitureGroup].forEach(g => {
-        g.traverse(child => {
-          if (child.isMesh && child.material) child.material.wireframe = wireframeMode;
-        });
-      });
+    document.getElementById('splat-btn').addEventListener('click', e => {
+      showSplat = !showSplat;
+      e.currentTarget.classList.toggle('active', showSplat);
+      if (splatViewer) splatViewer.visible = showSplat;
+    });
+
+    document.getElementById('struct-btn').addEventListener('click', e => {
+      showStructure = !showStructure;
+      e.currentTarget.classList.toggle('active', showStructure);
+      modelGroup.visible = showStructure;
     });
 
     document.getElementById('furniture-btn').addEventListener('click', e => {
@@ -811,10 +975,26 @@
       furnitureGroup.visible = showFurniture;
     });
 
+    document.getElementById('wall-dim-btn').addEventListener('click', e => {
+      showWallDims = !showWallDims;
+      e.currentTarget.classList.toggle('active', showWallDims);
+      wallDimGroup.visible = showWallDims;
+    });
+
     document.getElementById('labels-btn').addEventListener('click', e => {
       showLabels = !showLabels;
       e.currentTarget.classList.toggle('active', showLabels);
       labelGroup.visible = showLabels;
+    });
+
+    document.getElementById('wireframe-btn').addEventListener('click', e => {
+      wireframeMode = !wireframeMode;
+      e.currentTarget.classList.toggle('active', wireframeMode);
+      [modelGroup, furnitureGroup].forEach(g => {
+        g.traverse(child => {
+          if (child.isMesh && child.material) child.material.wireframe = wireframeMode;
+        });
+      });
     });
 
     // 2-Point click-to-measure raycasting
