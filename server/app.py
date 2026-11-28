@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from init_ply import prepare_brush_dataset, prune_splat_ply
 from usdz_parser import parse_roomplan_usdz
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -181,28 +182,32 @@ def save_scan(
 
 def _run_brush_job(scan_id: str, total_steps: int) -> None:
     scan_dir = SCANS_DIR / scan_id
-    dataset_dir = scan_dir / "dataset"
     out_ply = scan_dir / "splat.ply"
     temp_ply = scan_dir / "splat_new.ply"
     if temp_ply.exists():
         temp_ply.unlink()
 
-    cmd = [
-        str(BRUSH_EXE),
-        str(dataset_dir),
-        "--total-steps",
-        str(total_steps),
-        "--max-splats",
-        "800000",
-        "--export-every",
-        str(total_steps),
-        "--export-path",
-        str(scan_dir),
-        "--export-name",
-        "splat_new.ply",
-    ]
     tail: deque[str] = deque(maxlen=25)
     try:
+        train_dir = prepare_brush_dataset(scan_dir)
+        cmd = [
+            str(BRUSH_EXE),
+            str(train_dir),
+            "--total-steps",
+            str(total_steps),
+            "--refine-every",
+            "100",
+            "--max-splats",
+            "1000000",
+            "--sh-degree",
+            "2",
+            "--export-every",
+            str(total_steps),
+            "--export-path",
+            str(scan_dir),
+            "--export-name",
+            "splat_new.ply",
+        ]
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -222,11 +227,13 @@ def _run_brush_job(scan_id: str, total_steps: int) -> None:
                         RECONSTRUCT_JOBS[scan_id]["logTail"] = list(tail)
         code = proc.wait()
         if code == 0 and temp_ply.exists():
+            before_n, after_n = prune_splat_ply(temp_ply, scan_dir / "room.json", margin=0.45)
             shutil.move(str(temp_ply), str(out_ply))
+            prune_note = f" · 裁剪噪点 {before_n}→{after_n}" if before_n > 0 else ""
             with JOBS_LOCK:
                 RECONSTRUCT_JOBS[scan_id] = {
                     "status": "done",
-                    "message": f"RTX 4070 实景彩模重建完成（{total_steps} 步）",
+                    "message": f"RTX 4070 实景彩模重建完成（{total_steps} 步{prune_note}）",
                     "logTail": list(tail),
                     "finishedAt": datetime.now(timezone.utc).isoformat(),
                 }
@@ -459,7 +466,7 @@ class HomeformHandler(BaseHTTPRequestHandler):
                 "startedAt": datetime.now(timezone.utc).isoformat(),
             }
 
-        t = threading.Thread(target=_run_brush_job, args=(scan_id, 7000), daemon=True)
+        t = threading.Thread(target=_run_brush_job, args=(scan_id, 15000), daemon=True)
         t.start()
         self._send_json({"ok": True, "status": "running", "message": "已启动 RTX 4070 3DGS 重建"})
 
